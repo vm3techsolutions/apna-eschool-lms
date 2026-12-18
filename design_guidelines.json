@@ -1,0 +1,273 @@
+{
+  "theme": "light",
+  "archetype": "THE PERFORMANCE PRO / INDIAN EDTECH HIGH TRUST",
+  "brand": {
+    "name": "Apna E-School",
+    "domain": "apnaeschool.com",
+    "tagline": "Padho kahi bhi, kabhi bhi",
+    "logo_concept": "Orange rounded-square (#FF7301) with clean white graduation cap/open book glyph, bold uppercase text 'APNA e SCHOOL' and tagline 'Padho kahi bhi, kabhi bhi'"
+  },
+  "colors": {
+    "primary": "#FF7301",
+    "primary_hover": "#E66700",
+    "primary_light": "#FFF3E6",
+    "primary_border": "#FFD1A4",
+    "accent": "#FF7301",
+    "on_accent": "#FFFFFF",
+    "surfaces": [
+      {
+        "name": "page",
+        "kind": "solid",
+        "bg": "#FFFFFF",
+        "on_bg": "#000000",
+        "on_bg_muted": "#525252",
+        "roles": {
+          "link": "#D95E00",
+          "error": "#DC2626",
+          "success": "#16A34A",
+          "warning": "#D97706"
+        }
+      },
+      {
+        "name": "panel",
+        "kind": "solid",
+        "bg": "#F8F9FA",
+        "on_bg": "#000000",
+        "on_bg_muted": "#525252",
+        "roles": {
+          "link": "#D95E00",
+          "error": "#DC2626",
+          "success": "#16A34A",
+          "warning": "#D97706"
+        }
+      },
+      {
+        "name": "sidebar",
+        "kind": "solid",
+        "bg": "#FAFAFA",
+        "on_bg": "#171717",
+        "on_bg_muted": "#525252",
+        "roles": {
+          "link": "#D95E00",
+          "active_bg": "#FFF3E6",
+          "active_text": "#D95E00"
+        }
+      },
+      {
+        "name": "card",
+        "kind": "solid",
+        "bg": "#FFFFFF",
+        "on_bg": "#000000",
+        "on_bg_muted": "#525252",
+        "roles": {
+          "border": "#E5E7EB",
+          "hover_border": "#FFD1A4",
+          "badge_bg": "#FFF3E6",
+          "badge_text": "#B34A00"
+        }
+      },
+      {
+        "name": "inverse",
+        "kind": "solid",
+        "bg": "#111827",
+        "on_bg": "#FFFFFF",
+        "on_bg_muted": "#9CA3AF",
+        "roles": {
+          "link": "#FF9442",
+          "error": "#FCA5A5",
+          "success": "#86EFAC"
+        }
+      },
+      {
+        "name": "hero",
+        "kind": "gradient",
+        "contrast_against": "#FFFFFF",
+        "guarantee": "soft radial gradient: radial-gradient(ellipse at top right, #FFF3E6 0%, #FFFFFF 70%)",
+        "on_bg": "#000000",
+        "on_bg_muted": "#525252",
+        "roles": {
+          "link": "#D95E00",
+          "badge_text": "#B34A00",
+          "badge_bg": "#FFE8D1"
+        }
+      },
+      {
+        "name": "player_theater",
+        "kind": "solid",
+        "bg": "#0A0A0A",
+        "on_bg": "#FFFFFF",
+        "on_bg_muted": "#A3A3A3",
+        "roles": {
+          "accent": "#FF7301",
+          "link": "#FF9442"
+        }
+      }
+    ]
+  },
+  "typography": {
+    "font_heading": "'Plus Jakarta Sans Variable', sans-serif",
+    "font_body": "'Roboto', sans-serif",
+    "scale_px": {
+      "display": 56,
+      "h1": 44,
+      "h2": 32,
+      "h3": 24,
+      "h4": 20,
+      "body": 16,
+      "caption": 14
+    },
+    "letter_spacing": {
+      "heading": "-0.025em",
+      "body": "0.01em",
+      "overline": "0.15em"
+    },
+    "hierarchy_rules": "Headings MUST use Plus Jakarta Sans (semi-bold/bold/extra-bold). Body and UI data tables use clean neutral sans. Never use Inter for main headings. Tracking tight on all headings text-2xl and up."
+  },
+  "entry_surfaces": {
+    "/": "editorial split hero — brand value + dual CTAs (Explore Courses & Partner School) on left, live interactive learning preview card on right with stats bar",
+    "/login": "branded split auth console — left panel with orange accent testimonials and school partner trust badges, right panel with unified multi-role login tab selector (Student, Teacher, Principal, Admin)",
+    "/register": "branded split registration — left panel with student & school onboarding guarantees, right panel with student signup / school partnership inquiry form"
+  },
+  "navigation_and_header": {
+    "public_header": {
+      "style": "Sticky top-0 z-50 backdrop-blur-xl bg-white/90 border-b border-gray-100 px-6 py-3.5",
+      "elements": [
+        "Apna E-School Logo + Tagline badge",
+        "Nav links: Courses, For Schools, Features, Pricing/Plans, About",
+        "Right cluster: Unified Login button, 'Partner with Us' (Orange button CTA)"
+      ]
+    },
+    "dashboard_header": {
+      "style": "Sticky top-0 z-40 bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between",
+      "elements": [
+        "Active tenant/school switcher or platform indicator badge",
+        "Global search bar with shortcut key chip (Ctrl+K)",
+        "Notifications bell with unread badge count",
+        "User profile avatar with role chip (Super Admin / Principal / Teacher / Student) and quick dropdown"
+      ]
+    },
+    "dashboard_sidebar": {
+      "style": "w-64 border-r border-gray-200 bg-[#FAFAFA] flex flex-col justify-between py-5 px-3 min-h-screen",
+      "active_item_style": "bg-[#FFF3E6] text-[#FF7301] font-semibold border-r-4 border-[#FF7301] rounded-l-md px-3 py-2.5 flex items-center gap-3",
+      "inactive_item_style": "text-gray-600 hover:text-black hover:bg-gray-100 rounded-md px-3 py-2.5 flex items-center gap-3 transition-colors"
+    }
+  },
+  "role_specific_architectures": {
+    "platform_admin": {
+      "name": "Super Admin Console",
+      "routes": ["/admin", "/admin/schools", "/admin/courses", "/admin/users", "/admin/orders", "/admin/audit"],
+      "layout": "Dense 4-column KPI banner (Total Schools, Total Learners, Platform Revenue ₹, Active Courses), Action Queue banner with pending approvals, Tabbed Schools Management with Subdomain/Branding preview modal, Curriculum Tree Builder (Chapter > Topic > Subtopic > Resource Upload), Orders & Audit Logs with search/filter."
+    },
+    "principal": {
+      "name": "School Principal Dashboard",
+      "routes": ["/principal", "/principal/teachers", "/principal/students", "/principal/classes", "/principal/courses", "/principal/announcements"],
+      "layout": "Institutional overview: School Enrollment KPI card, Teacher Distribution, Class Sections Grid, Quick Action 'CSV Bulk Student Import' dialog, Registration Approval Queue with Accept/Reject, Course-to-Class Assignment matrix, Announcements broadcaster."
+    },
+    "teacher": {
+      "name": "Teacher Workspace",
+      "routes": ["/teacher", "/teacher/classes", "/teacher/students", "/teacher/progress"],
+      "layout": "Focused teacher cockpit strictly without financial/billing metrics. KPIs: My Students, Enrolled, Active Learners, Not Started, Class Completion Rate (%). Class selector tabs, student progress breakdown table with individual chapter progress bars, and doubt resolution drawer."
+    },
+    "student": {
+      "name": "Student Learning Portal & Player",
+      "routes": ["/student", "/student/courses", "/student/player/:courseId", "/student/catalogue", "/student/checkout/:courseId", "/student/payments", "/student/notifications"],
+      "layout": "Continue Learning sticky hero card with 'Resume Chapter 3' CTA, Course player with split theater mode (70% video/PDF viewer, 30% collapsible curriculum checklist & quiz drawer), Simulated Indian Razorpay checkout modal (UPI, Card, NetBanking, GPay, Paytm) with instant receipt generation."
+    }
+  },
+  "layout_and_grids": {
+    "dashboard_grid": "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 mb-8",
+    "course_catalogue_grid": "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6",
+    "curriculum_builder_layout": "grid grid-cols-12 gap-6 with left 4-cols hierarchy tree and right 8-cols item editor & resource manager",
+    "player_layout": "flex flex-col lg:flex-row h-[calc(100vh-64px)] overflow-hidden"
+  },
+  "components_and_design_patterns": {
+    "buttons": {
+      "primary": "bg-[#FF7301] hover:bg-[#E66700] text-white font-medium px-5 py-2.5 rounded-lg shadow-sm hover:shadow transition-all duration-150 active:scale-[0.98]",
+      "secondary": "bg-white border border-gray-300 hover:bg-gray-50 text-gray-800 font-medium px-4 py-2.5 rounded-lg shadow-2xs transition-colors",
+      "subtle": "bg-[#FFF3E6] text-[#FF7301] hover:bg-[#FFE6CC] font-medium px-3.5 py-2 rounded-lg transition-colors"
+    },
+    "cards": {
+      "default": "bg-white border border-gray-200/90 rounded-xl p-5 shadow-2xs hover:shadow-sm transition-shadow",
+      "stat_kpi": "bg-white border border-gray-200 rounded-xl p-5 flex items-center justify-between relative overflow-hidden",
+      "course_card": "bg-white border border-gray-200 rounded-xl overflow-hidden hover:border-[#FFD1A4] hover:shadow-md transition-all group flex flex-col justify-between"
+    },
+    "tables": {
+      "container": "w-full overflow-x-auto bg-white border border-gray-200 rounded-xl",
+      "header": "bg-gray-50/80 text-xs font-semibold text-gray-500 uppercase tracking-wider py-3.5 px-4 text-left border-b border-gray-200",
+      "row": "border-b border-gray-100 hover:bg-gray-50/60 transition-colors py-3.5 px-4 text-sm text-gray-800"
+    },
+    "status_badges": {
+      "active": "bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-0.5 rounded-full text-xs font-medium",
+      "pending": "bg-amber-50 text-amber-700 border border-amber-200 px-2.5 py-0.5 rounded-full text-xs font-medium",
+      "inactive": "bg-gray-100 text-gray-600 border border-gray-200 px-2.5 py-0.5 rounded-full text-xs font-medium",
+      "school_badge": "bg-orange-50 text-[#FF7301] border border-orange-200 px-2.5 py-0.5 rounded-full text-xs font-medium"
+    }
+  },
+  "indian_locale_and_currency": {
+    "currency_symbol": "₹",
+    "currency_format": "₹XX,XXX (e.g. ₹4,999 / ₹24,999)",
+    "payment_gateway_mock": "Simulated Razorpay Modal with Tabs: UPI (Google Pay, PhonePe, Paytm, BHIM QR), Cards (Visa, RuPay, MasterCard), NetBanking (SBI, HDFC, ICICI, Axis), Pay Later / EMI",
+    "grade_levels": ["Class 6", "Class 7", "Class 8", "Class 9", "Class 10", "Class 11 (Science/Commerce)", "Class 12 (Science/Commerce)", "Competitive (JEE/NEET/Olympiad)"],
+    "phone_prefix": "+91"
+  },
+  "image_urls": [
+    {
+      "category": "hero_and_student_learning",
+      "description": "Indian student learning online with headset and laptop in home study room",
+      "url": "https://images.pexels.com/photos/30858451/pexels-photo-30858451.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940"
+    },
+    {
+      "category": "teacher_interaction",
+      "description": "Teacher conducting interactive online class and answering student doubts",
+      "url": "https://images.pexels.com/photos/5905749/pexels-photo-5905749.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940"
+    },
+    {
+      "category": "school_campus_and_partner",
+      "description": "Premier Indian school campus brick building for school partnership section",
+      "url": "https://images.unsplash.com/photo-1591123120675-6f7f1aae0e5b?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMzJ8MHwxfHNlYXJjaHwxfHxzY2hvb2wlMjBjYW1wdXMlMjBidWlsZGluZyUyMGVkdWNhdGlvbnxlbnwwfHx8fDE3OTc1OTMzMDN8MA&ixlib=rb-4.1.0&q=85"
+    },
+    {
+      "category": "modern_educational_institution",
+      "description": "Modern multi-storey school building architecture for institutional trust",
+      "url": "https://images.unsplash.com/photo-1613896527026-f195d5c818ed?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMzJ8MHwxfHNlYXJjaHwyfHxzY2hvb2wlMjBjYW1wdXMlMjBidWlsZGluZyUyMGVkdWNhdGlvbnxlbnwwfHx8fDE3OTc1OTMzMDN8MA&ixlib=rb-4.1.0&q=85"
+    }
+  ],
+  "motion_and_interactions": {
+    "framework": "motion/react",
+    "page_transitions": "opacity 0.2s ease, transform 0.2s ease",
+    "modal_animation": "scale: from 0.96 to 1.0, opacity: from 0 to 1 with 150ms spring",
+    "tab_switch": "framer layout transition on active tab pill highlight",
+    "micro_interactions": "Hover scale-up 1.02 on course cards, subtle border glow on input focus ring-2 ring-[#FF7301]/20",
+    "respect_reduced_motion": true
+  },
+  "accessibility": {
+    "apca_contrast_verified": true,
+    "min_touch_target": "44px on all mobile buttons and menu items",
+    "focus_rings": "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF7301] focus-visible:ring-offset-2",
+    "screen_reader_labels": "All icon-only buttons (search, close, play, pause, filter, delete) must include aria-label and data-testid attributes."
+  },
+  "testing_attributes": {
+    "rule": "Every interactive CTA, filter, tab, form input, table row, and modal must contain data-testid in kebab-case format.",
+    "examples": [
+      "data-testid='login-tab-student'",
+      "data-testid='login-tab-principal'",
+      "data-testid='login-tab-teacher'",
+      "data-testid='login-tab-admin'",
+      "data-testid='login-submit-button'",
+      "data-testid='btn-add-school'",
+      "data-testid='btn-csv-import-students'",
+      "data-testid='course-player-video'",
+      "data-testid='btn-razorpay-pay-now'",
+      "data-testid='curriculum-add-chapter'"
+    ]
+  },
+  "instructions_to_main_agent": [
+    "Template is farm-ts (FastAPI + React 19 Vite). Use Tailwind CSS v4 in frontend/src/index.css.",
+    "Implement full multi-role workflow with unified role switch / demo quick login buttons for instant evaluation.",
+    "Include rich seed data for Indian schools (e.g. 'Delhi Public Academy', 'St. Xavier E-Campus', 'Kendriya Vidyalaya Digital Hub').",
+    "Ensure Teacher role has NO billing or school revenue figures visible (as specified in problem statement).",
+    "Make sure Razorpay checkout simulation is complete with UPI QR / GPay / NetBanking tabs and instant enrolled state update with downloadable invoice/receipt preview.",
+    "The course player must feature a realistic video player canvas, tabs for Chapter Notes (PDF preview), Quiz with instant scoring, and completion checkmark.",
+    "Always provide data-testid for all clickable buttons, forms, tabs, navigation items, and data cards."
+  ]
+}

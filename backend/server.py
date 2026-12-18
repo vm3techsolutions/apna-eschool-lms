@@ -1,82 +1,71 @@
+"""POD-ONLY DEV ADAPTER — not part of the Apna E-School product.
+
+The real backend is the Node.js/Express + Prisma + PostgreSQL API in /app/api.
+This preview pod's supervisor can only start a Python process on :8001, so this
+file (1) makes sure PostgreSQL and the Express API are running, and (2) forwards
+every /api/* request to Express on :8002 unchanged. On Hostinger/AWS you run
+`node api/src/server.js` directly and delete this folder.
+"""
 import asyncio
-from contextlib import asynccontextmanager, suppress
-from fastapi import FastAPI, APIRouter
-from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
 import os
-import logging
-from pathlib import Path
-from pydantic import BaseModel, Field
-from typing import List
-import uuid
-from datetime import datetime
+import socket
+import subprocess
+from contextlib import asynccontextmanager
+
+import httpx
+from fastapi import FastAPI, Request
+from fastapi.responses import Response
+
+API_DIR = "/app/api"
+EXPRESS = "http://127.0.0.1:8002"
 
 
-ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+def _port_open(port: int) -> bool:
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
 
-# MongoDB connection
-from lib.db import client, db, ensure_indexes
+
+def ensure_services() -> None:
+    if not _port_open(5432):
+        subprocess.run(["/bin/bash", f"{API_DIR}/scripts/dev-db.sh"], check=False, env={**os.environ, "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"})
+    if not _port_open(8002):
+        log = open("/var/log/supervisor/express.log", "a")
+        subprocess.Popen(
+            ["/usr/bin/node", "--watch", "src/server.js"], cwd=API_DIR, stdout=log, stderr=log,
+            start_new_session=True, env={**os.environ},
+        )
 
 
-# Startup runs before the yield, shutdown after it. Add your own setup/teardown here.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.index_task = asyncio.create_task(ensure_indexes())  # background: a big index build must not block boot
+    ensure_services()
+    app.state.client = httpx.AsyncClient(base_url=EXPRESS, timeout=60)
     yield
-    app.state.index_task.cancel()  # stop a build still running before its client closes
-    with suppress(asyncio.CancelledError):
-        await app.state.index_task
-    client.close()
+    await app.state.client.aclose()
 
 
-# Create the main app without a prefix
 app = FastAPI(lifespan=lifespan)
-
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
+HOP = {"host", "content-length", "connection", "transfer-encoding", "keep-alive"}
 
 
-# Define Models
-class StatusCheck(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
-
-class StatusCheckCreate(BaseModel):
-    client_name: str
-
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
-
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.model_dump())
-    return status_obj
-
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
-
-# Include the router in the main app
-app.include_router(api_router)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
+@app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+async def proxy(path: str, request: Request):
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP}
+    headers["x-forwarded-host"] = request.headers.get("x-forwarded-host", request.headers.get("host", ""))
+    body = await request.body()
+    for attempt in range(20):
+        try:
+            r = await app.state.client.request(request.method, f"/api/{path}", params=request.query_params, content=body, headers=headers)
+            break
+        except httpx.ConnectError:
+            if attempt == 0:
+                ensure_services()
+            await asyncio.sleep(0.5)
+    else:
+        return Response('{"detail":"API starting, retry shortly"}', status_code=503, media_type="application/json")
+    out = Response(content=r.content, status_code=r.status_code)
+    for k, v in r.headers.multi_items():
+        if k.lower() not in HOP and k.lower() != "content-encoding":
+            out.headers.append(k, v)
+    return out
