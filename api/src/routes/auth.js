@@ -2,14 +2,14 @@ const express = require("express");
 const crypto = require("crypto");
 const { z } = require("zod");
 const prisma = require("../lib/prisma");
-const { ah, validate, HttpError } = require("../lib/http");
+const { ah, validate, HttpError, maskEmail } = require("../lib/http");
 const { hashPassword, checkPassword, issueSession, authenticate, permsFor, COOKIE } = require("../lib/auth");
 const { audit, notify } = require("../lib/services");
 
 const r = express.Router();
 const LOCK_AFTER = 5;
 const LOCK_MIN = 15;
-const devOtp = () => process.env.DEV_EXPOSE_OTP === "true";
+const mailer = require("../lib/mailer");
 
 function publicUser(u) {
   return {
@@ -72,8 +72,13 @@ r.post("/admin/login", ah(async (req, res) => {
   const ch = await prisma.otpChallenge.create({
     data: { userId: user.id, codeHash: await hashPassword(code), expiresAt: new Date(Date.now() + 5 * 60000) },
   });
-  // Email provider not configured yet (D-17): OTP is exposed in dev responses only.
-  res.json({ mfaRequired: true, challengeId: ch.id, channel: "email", devOtp: devOtp() ? code : undefined });
+  const mail = await mailer.sendEmail({ to: user.email, ...mailer.templates.adminOtp({ name: user.name, code, minutes: 5 }) });
+  // Production: the code only ever travels by email. Preview pods show it on screen when email could not be delivered.
+  if (!mail.sent && !mailer.devExpose()) {
+    await prisma.otpChallenge.update({ where: { id: ch.id }, data: { usedAt: new Date() } });
+    throw new HttpError(503, "We couldn't send your sign-in code right now. Please try again in a few minutes.");
+  }
+  res.json({ mfaRequired: true, challengeId: ch.id, channel: "email", sentTo: maskEmail(user.email), emailSent: mail.sent, devOtp: !mail.sent && mailer.devExpose() ? code : undefined });
 }));
 
 // Admin step 2: verify OTP -> session
@@ -189,14 +194,16 @@ r.post("/change-password", authenticate, ah(async (req, res) => {
 r.post("/forgot-password", ah(async (req, res) => {
   const body = validate(z.object({ identifier: z.string().min(3) }), req.body);
   const user = await findByIdentifier(body.identifier);
-  let link;
-  if (user) {
+  let devLink;
+  if (user && user.email && user.status !== "INACTIVE") {
     const token = crypto.randomBytes(24).toString("hex");
     await prisma.user.update({ where: { id: user.id }, data: { inviteToken: token, inviteExpires: new Date(Date.now() + 3600000) } });
-    link = `/activate?token=${token}`;
+    const url = `${mailer.baseUrl(req)}/activate?token=${token}`;
+    const mail = await mailer.sendEmail({ to: user.email, ...mailer.templates.passwordReset({ name: user.name, url }) });
+    if (!mail.sent && mailer.devExpose()) devLink = `/activate?token=${token}`;
   }
-  // Same response whether or not the account exists
-  res.json({ ok: true, message: "If the account exists, a reset link has been sent.", devLink: devOtp() ? link : undefined });
+  // Same response whether or not the account exists (no account enumeration)
+  res.json({ ok: true, message: "If the account exists, a reset link has been sent to its email address.", devLink });
 }));
 
 // Notification centre for every role

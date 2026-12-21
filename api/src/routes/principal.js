@@ -1,6 +1,7 @@
 // Principal console — every query is scoped to req.user.schoolId (tenant isolation).
 const express = require("express");
 const crypto = require("crypto");
+const mailer = require("../lib/mailer");
 const multer = require("multer");
 const Papa = require("papaparse");
 const XLSX = require("xlsx");
@@ -93,7 +94,8 @@ r.post("/teachers", ah(async (req, res) => {
   const token = crypto.randomBytes(24).toString("hex");
   const t = await prisma.user.create({ data: { ...b, email: b.email.toLowerCase(), role: "TEACHER", status: "INVITED", schoolId: sid(req), inviteToken: token, inviteExpires: new Date(Date.now() + 7 * 86400000) } });
   await audit(req, "teacher.create", "user", t.id, null, { name: t.name });
-  res.status(201).json({ id: t.id, inviteLink: `/activate?token=${token}` });
+  const mail = await mailer.sendInvite(req, t, { token, schoolName: req.user.school.displayName, days: 7 });
+  res.status(201).json({ id: t.id, inviteLink: `/activate?token=${token}`, emailSent: mail.sent, emailError: mail.error });
 }));
 r.patch("/teachers/:id", ah(async (req, res) => {
   const t = await ownUser(req, req.params.id, "TEACHER");
@@ -160,14 +162,15 @@ async function createStudent(req, b, school) {
       board: school.boards[0], academicYear: cls.academicYear, inviteToken: token, inviteExpires: new Date(Date.now() + 7 * 86400000),
       studentCourseAssignments: { create: extra.map((courseId) => ({ courseId })) },
     },
-  }).then((u) => ({ ...u, inviteLink: `/activate?token=${token}` }));
+  }).then((u) => ({ ...u, token, inviteLink: `/activate?token=${token}` }));
 }
 
 r.post("/students", ah(async (req, res) => {
   const b = validate(studentSchema, req.body);
   const u = await createStudent(req, b, req.user.school);
   await audit(req, "student.create", "user", u.id, null, { name: u.name });
-  res.status(201).json({ id: u.id, inviteLink: u.inviteLink });
+  const mail = await mailer.sendInvite(req, u, { token: u.token, schoolName: req.user.school.displayName, days: 7 });
+  res.status(201).json({ id: u.id, inviteLink: u.inviteLink, emailSent: mail.sent, emailError: mail.error });
 }));
 r.patch("/students/:id", ah(async (req, res) => {
   const st = await ownUser(req, req.params.id, "STUDENT");
@@ -247,7 +250,11 @@ r.post("/students/import/commit", ah(async (req, res) => {
   const created = []; const failed = [];
   for (const c of checked) {
     if (c.errors.length) { failed.push({ row: c.row, errors: c.errors }); continue; }
-    try { const u = await createStudent(req, c.resolved, req.user.school); created.push({ row: c.row, id: u.id, name: u.name }); }
+    try {
+      const u = await createStudent(req, c.resolved, req.user.school);
+      created.push({ row: c.row, id: u.id, name: u.name });
+      mailer.sendInvite(req, u, { token: u.token, schoolName: req.user.school.displayName, days: 7 }); // background; logged in EmailLog
+    }
     catch (e) { failed.push({ row: c.row, errors: [e.message] }); }
   }
   await audit(req, "student.bulk_import", "school", sid(req), null, { created: created.length, failed: failed.length });

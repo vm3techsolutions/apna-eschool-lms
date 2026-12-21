@@ -2,6 +2,7 @@
 // SIMULATED gateway that issues order/payment ids and signs them exactly like Razorpay (HMAC-SHA256),
 // so the same server-side verification + idempotent activation path is exercised.
 const crypto = require("crypto");
+const mailer = require("./mailer");
 const prisma = require("./prisma");
 const { HttpError } = require("./http");
 const { expiryFor, notify } = require("./services");
@@ -65,7 +66,7 @@ async function createGatewayOrder(amountPaise, receipt) {
 }
 
 // Idempotent: repeated verify calls / webhook deliveries never duplicate enrollment or invoice.
-async function markOrderPaid(razorpayOrderId, razorpayPaymentId, method, via) {
+async function markOrderPaid(razorpayOrderId, razorpayPaymentId, method, via, { origin } = {}) {
   return prisma.$transaction(async (tx) => {
     const order = await tx.order.findUnique({ where: { razorpayOrderId } });
     if (!order) throw new HttpError(404, "Order not found");
@@ -87,7 +88,16 @@ async function markOrderPaid(razorpayOrderId, razorpayPaymentId, method, via) {
     if (order.couponCode) await tx.coupon.update({ where: { code: order.couponCode }, data: { usedCount: { increment: 1 } } });
     return { order: paid, alreadyProcessed: false };
   }).then(async (r) => {
-    if (!r.alreadyProcessed) await notify([r.order.studentId], "Course activated", `Payment received. "${r.order.courseTitle}" is now in My Courses.`);
+    if (!r.alreadyProcessed) {
+      await notify([r.order.studentId], "Course activated", `Payment received. "${r.order.courseTitle}" is now in My Courses.`);
+      // Receipt email after the payment is committed; eventKey makes it exactly-once across verify + webhook.
+      const student = await prisma.user.findUnique({ where: { id: r.order.studentId }, select: { name: true, email: true } });
+      if (student?.email) {
+        const base = mailer.baseUrl(origin ? { headers: { origin } } : null);
+        const mail = await mailer.sendEmail({ to: student.email, eventKey: `receipt:${r.order.id}`, ...mailer.templates.receipt({ name: student.name, order: r.order, invoiceUrl: `${base}/student/invoice/${r.order.id}`, gstRate: GST_RATE() }) });
+        r.receiptEmailed = mail.sent;
+      }
+    }
     return r;
   });
 }

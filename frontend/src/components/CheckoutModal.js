@@ -48,7 +48,7 @@ export default function CheckoutModal({ course, open, onClose }) {
       if (resp.error) { setResult({ ok: false, message: resp.error.description }); setStep("result"); return; }
       const v = await api.post("/student/payments/verify", resp);
       dispatch(apiSlice.util.invalidateTags(["Data"]));
-      setResult({ ok: true, invoiceNo: v.invoiceNo, orderId: v.orderId }); setStep("result");
+      setResult({ ok: true, invoiceNo: v.invoiceNo, orderId: v.orderId, receiptEmailed: v.receiptEmailed }); setStep("result");
     } catch (e) { setResult({ ok: false, message: errorMessage(e) }); setStep("result"); }
     finally { setBusy(false); }
   };
@@ -105,7 +105,7 @@ export default function CheckoutModal({ course, open, onClose }) {
         <div className="text-center py-4" data-testid="checkout-result">
           {result.ok ? <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" /> : <XCircle className="w-12 h-12 text-red-600 mx-auto" />}
           <p className="font-heading font-bold text-xl mt-3">{result.ok ? "Payment successful" : "Payment failed"}</p>
-          <p className="text-sm text-grey mt-1">{result.ok ? `Invoice ${result.invoiceNo}. The course is now in My Courses.` : result.message}</p>
+          <p className="text-sm text-grey mt-1">{result.ok ? `Invoice ${result.invoiceNo}. The course is now in My Courses.${result.receiptEmailed ? " A receipt has been emailed to you." : ""}` : result.message}</p>
           <div className="flex gap-2 justify-center mt-5">
             {result.ok ? (
               <>

@@ -6,6 +6,7 @@ const { ah, validate, HttpError, paginate, maskEmail, maskMobile } = require("..
 const { authenticate, requirePerm, ADMIN_ROLES, RISKY_PAIRS, hashPassword } = require("../lib/auth");
 const { audit, sanitizeEmbed, contrastWithWhite, expiryFor, notify } = require("../lib/services");
 const cur = require("../lib/curriculum");
+const mailer = require("../lib/mailer");
 const { studentProgress } = require("../lib/progress");
 
 const r = express.Router();
@@ -156,8 +157,8 @@ r.post("/schools", requirePerm("schools"), ah(async (req, res) => {
     },
   });
   await audit(req, "school.create", "school", school.id, null, { code: school.code, displayName: school.displayName, subdomain: school.subdomain });
-  // Email/SMS provider not configured (D-17): invite link returned for dev.
-  res.status(201).json({ school, warnings, inviteLink: `/activate?token=${token}` });
+  const mail = await mailer.sendInvite(req, { name: p.name, email: p.email, role: "PRINCIPAL" }, { token, schoolName: school.displayName, days: 7 });
+  res.status(201).json({ school, warnings, inviteLink: `/activate?token=${token}`, emailSent: mail.sent, emailError: mail.error });
 }));
 
 r.get("/schools/:id", requirePerm("schools"), ah(async (req, res) => {
@@ -217,7 +218,9 @@ r.post("/schools/:id/principal/resend", requirePerm("schools"), ah(async (req, r
   const token = crypto.randomBytes(24).toString("hex");
   await prisma.user.update({ where: { id: pr.id }, data: { inviteToken: token, inviteExpires: new Date(Date.now() + 7 * 86400000) } });
   await audit(req, "school.principal_invite_resent", "school", req.params.id);
-  res.json({ inviteLink: `/activate?token=${token}` });
+  const school = await prisma.school.findUnique({ where: { id: req.params.id }, select: { displayName: true } });
+  const mail = await mailer.sendInvite(req, pr, { token, schoolName: school?.displayName, days: 7 });
+  res.json({ inviteLink: `/activate?token=${token}`, emailSent: mail.sent, emailError: mail.error });
 }));
 
 // Change Principal: old one deactivated & retained; new signature required before certificates.
@@ -231,7 +234,9 @@ r.post("/schools/:id/principal", requirePerm("schools"), ah(async (req, res) => 
   const np = await prisma.user.create({ data: { name: p.name, email: p.email.toLowerCase(), mobile: p.mobile, role: "PRINCIPAL", status: "INVITED", schoolId: req.params.id, inviteToken: token, inviteExpires: new Date(Date.now() + 7 * 86400000) } });
   await prisma.school.update({ where: { id: req.params.id }, data: { signatureUrl: null, signatoryName: p.name, signatoryDesignation: "Principal" } });
   await audit(req, "school.principal_changed", "school", req.params.id, { principals: old.map((o) => o.name) }, { principal: np.name });
-  res.json({ inviteLink: `/activate?token=${token}` });
+  const school = await prisma.school.findUnique({ where: { id: req.params.id }, select: { displayName: true } });
+  const mail = await mailer.sendInvite(req, np, { token, schoolName: school?.displayName, days: 7 });
+  res.json({ inviteLink: `/activate?token=${token}`, emailSent: mail.sent, emailError: mail.error });
 }));
 
 r.put("/schools/:id/courses", requirePerm("schools"), ah(async (req, res) => {
@@ -277,6 +282,20 @@ r.put("/curriculum-map", requirePerm("master"), ah(async (req, res) => {
   ]);
   await audit(req, "master.curriculum_map", "master", b.boardId, null, b);
   res.json({ ok: true });
+}));
+
+// ---------- Email (SMTP) ----------
+r.get("/email/status", requirePerm("admins"), ah(async (_req, res) => {
+  const recent = await prisma.emailLog.findMany({ orderBy: { createdAt: "desc" }, take: 20, select: { id: true, template: true, to: true, subject: true, status: true, error: true, createdAt: true } });
+  res.json({ configured: mailer.configured(), fromName: process.env.EMAIL_FROM_NAME || "Apna E-School", fromAddress: process.env.EMAIL_USER || null, recent: recent.map((x) => ({ ...x, to: maskEmail(x.to) })) });
+}));
+r.post("/email/test", requirePerm("admins"), ah(async (req, res) => {
+  const v = await mailer.verify();
+  if (!v.ok) throw new HttpError(503, v.error);
+  const r0 = await mailer.sendEmail({ to: req.user.email, ...mailer.templates.test() });
+  if (!r0.sent) throw new HttpError(502, r0.error);
+  await audit(req, "email.test_sent", "user", req.user.id);
+  res.json({ ok: true, to: maskEmail(req.user.email) });
 }));
 
 // ---------- Courses ----------
@@ -497,7 +516,8 @@ r.post("/admins", requirePerm("admins"), ah(async (req, res) => {
   const token = crypto.randomBytes(24).toString("hex");
   const a = await prisma.user.create({ data: { name: b.name, email: b.email.toLowerCase(), role: "ADMIN", adminRoles: b.roles, status: "INVITED", inviteToken: token, inviteExpires: new Date(Date.now() + 48 * 3600000) } });
   await audit(req, "admin.create", "user", a.id, null, { roles: b.roles, riskyConfirmed: flags });
-  res.status(201).json({ id: a.id, inviteLink: `/activate?token=${token}` });
+  const mail = await mailer.sendInvite(req, a, { token, days: 2 });
+  res.status(201).json({ id: a.id, inviteLink: `/activate?token=${token}`, emailSent: mail.sent, emailError: mail.error });
 }));
 r.patch("/admins/:id", requirePerm("admins"), ah(async (req, res) => {
   const b = validate(z.object({ roles: adminRolesSchema.optional(), status: z.enum(["ACTIVE", "INACTIVE"]).optional(), confirmRisky: z.boolean().default(false) }), req.body);

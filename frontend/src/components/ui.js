@@ -202,3 +202,11 @@ export function Tabs({ tabs, value, onChange, testid = "tabs" }) {
     </div>
   );
 }
+
+// Shows whether an invitation/activation email was delivered (server reports emailSent / emailError).
+export function EmailNotice({ data, days }) {
+  if (!data) return null;
+  return data.emailSent
+    ? <p className="text-sm text-emerald-700" data-testid="invite-email-sent">An activation email was sent. You can also share this link (valid {days}):</p>
+    : <p className="text-sm text-amber-700" data-testid="invite-email-not-sent">The email could not be sent{data.emailError ? ` (${data.emailError})` : ""}. Share this activation link yourself (valid {days}):</p>;
+}

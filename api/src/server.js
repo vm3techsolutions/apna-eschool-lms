@@ -76,4 +76,7 @@ app.use("/api", (_req, _res, next) => next(new HttpError(404, "Not found")));
 app.use(errorHandler);
 
 const port = Number(process.env.PORT || 8002);
-app.listen(port, "0.0.0.0", () => console.log(`Apna E-School API on :${port}`));
+app.listen(port, "0.0.0.0", () => {
+  console.log(`Apna E-School API on :${port}`);
+  require("./lib/mailer").verify().then((v) => console.log(v.ok ? "SMTP ready" : `SMTP not ready: ${v.error}`));
+});

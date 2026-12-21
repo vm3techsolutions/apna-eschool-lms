@@ -20,7 +20,7 @@ export default function Forgot() {
       {r ? (
         <div className="text-sm space-y-3" data-testid="forgot-result">
           <p>{r.message}</p>
-          {r.devLink && <p className="text-xs bg-brand-light rounded-lg p-3">Email/SMS delivery is not connected yet (demo): <Link className="text-[#D95E00] underline" href={r.devLink} data-testid="forgot-dev-link">open reset link</Link></p>}
+          {r.devLink && <p className="text-xs bg-brand-light rounded-lg p-3">Preview only: the email could not be delivered, so here is the link: <Link className="text-[#D95E00] underline" href={r.devLink} data-testid="forgot-dev-link">open reset link</Link></p>}
         </div>
       ) : (
         <form onSubmit={submit} className="space-y-4" data-testid="forgot-form">

@@ -44,7 +44,7 @@ export default function AdminLogin() {
         <form onSubmit={step2} className="space-y-4" data-testid="admin-otp-form">
           <div className="flex gap-3 items-start rounded-lg bg-brand-light border border-brand-border p-4 text-sm">
             <ShieldCheck className="w-5 h-5 text-brand shrink-0" />
-            <div>We sent a 6-digit code to your email.{ch.devOtp && <p className="mt-1 text-xs">Email delivery is not connected yet (demo) — your code is <b data-testid="admin-dev-otp">{ch.devOtp}</b></p>}</div>
+            <div>{ch.emailSent ? <span data-testid="admin-otp-sent-to">We sent a 6-digit code to {ch.sentTo}.</span> : <span>We couldn't email your code.</span>}{ch.devOtp && <p className="mt-1 text-xs">Preview only: the email could not be delivered, so your code is <b data-testid="admin-dev-otp">{ch.devOtp}</b></p>}</div>
           </div>
           <Field label="Verification code"><Input inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} data-testid="admin-otp-input" /></Field>
           <Button type="submit" variant="brand" size="lg" className="w-full" loading={busy} data-testid="admin-otp-submit">Verify & sign in</Button>

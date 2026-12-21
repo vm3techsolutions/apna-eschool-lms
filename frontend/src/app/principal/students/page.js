@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Plus, Upload, Download } from "lucide-react";
-import { PageHeader, Table, Loading, ErrorBox, Button, Modal, Field, Input, Select, StatusBadge, Progress, Badge, useToast } from "@/components/ui";
+import { PageHeader, Table, Loading, ErrorBox, Button, Modal, Field, Input, Select, StatusBadge, Progress, Badge, useToast, EmailNotice } from "@/components/ui";
 import { useGetQuery, useMutateMutation, apiSlice } from "@/store";
 import { useDispatch } from "react-redux";
 import { http, errorMessage } from "@/lib/api";
@@ -75,7 +75,7 @@ export default function Students() {
   const create = async () => {
     const r = await mutate({ url: "/principal/students", method: "POST", body: f });
     if (r.error) return toast.error(r.error);
-    setAdd(false); setInvite(r.data.inviteLink); setF(EMPTY);
+    setAdd(false); setInvite(r.data); setF(EMPTY);
   };
   return (
     <>
@@ -106,8 +106,8 @@ export default function Students() {
         </div>
       </Modal>
       <Modal open={!!invite} onClose={() => setInvite(null)} title="Student created" testid="invite-modal">
-        <p className="text-sm">SMS/email delivery isn't connected yet. Share this activation link (valid 7 days):</p>
-        <p className="mt-3 text-xs bg-panel rounded-lg p-3 break-all" data-testid="invite-link">{typeof window !== "undefined" && window.location.origin}{invite}</p>
+        <EmailNotice data={invite} days="7 days" />
+        <p className="mt-3 text-xs bg-panel rounded-lg p-3 break-all" data-testid="invite-link">{typeof window !== "undefined" && window.location.origin}{invite?.inviteLink}</p>
       </Modal>
       {imp && <ImportModal onClose={() => setImp(false)} />}
       <Modal open={!!view} onClose={() => setView(null)} title={detail.data?.student.name || "Student"} wide testid="student-detail-modal">

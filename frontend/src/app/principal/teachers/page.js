@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { PageHeader, Table, Loading, ErrorBox, Button, Modal, Field, Input, Select, StatusBadge, Badge, useToast } from "@/components/ui";
+import { PageHeader, Table, Loading, ErrorBox, Button, Modal, Field, Input, Select, StatusBadge, Badge, useToast, EmailNotice } from "@/components/ui";
 import { useGetQuery, useMutateMutation } from "@/store";
 import { ago } from "@/lib/format";
 
@@ -21,7 +21,7 @@ export default function Teachers() {
   const create = async () => {
     const r = await mutate({ url: "/principal/teachers", method: "POST", body: f });
     if (r.error) return toast.error(r.error);
-    setAdd(false); setInvite(r.data.inviteLink); setF({ name: "", email: "", mobile: "", employeeId: "", qualification: "" });
+    setAdd(false); setInvite(r.data); setF({ name: "", email: "", mobile: "", employeeId: "", qualification: "" });
   };
   const toggle = async (t) => {
     const r = await mutate({ url: `/principal/teachers/${t.id}`, method: "PATCH", body: { status: t.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" } });
@@ -55,8 +55,8 @@ export default function Teachers() {
         </div>
       </Modal>
       <Modal open={!!invite} onClose={() => setInvite(null)} title="Invitation created" testid="invite-modal">
-        <p className="text-sm">Email delivery isn't connected yet, so share this activation link with the teacher (valid 7 days):</p>
-        <p className="mt-3 text-xs bg-panel rounded-lg p-3 break-all" data-testid="invite-link">{typeof window !== "undefined" && window.location.origin}{invite}</p>
+        <EmailNotice data={invite} days="7 days" />
+        <p className="mt-3 text-xs bg-panel rounded-lg p-3 break-all" data-testid="invite-link">{typeof window !== "undefined" && window.location.origin}{invite?.inviteLink}</p>
       </Modal>
       <Modal open={!!assign} onClose={() => setAssign(null)} title={`Assign ${assign?.name || ""}`} testid="assign-modal" footer={<Button onClick={doAssign} loading={saving} data-testid="assign-submit">Add assignment</Button>}>
         <div className="space-y-4">

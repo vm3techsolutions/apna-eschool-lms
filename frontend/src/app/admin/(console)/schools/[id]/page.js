@@ -1,6 +1,6 @@
 "use client";
 import { use, useState } from "react";
-import { PageHeader, Card, Loading, ErrorBox, Tabs, StatusBadge, Badge, Button, Modal, Field, Input, Textarea, Table, Toggle, useToast } from "@/components/ui";
+import { PageHeader, Card, Loading, ErrorBox, Tabs, StatusBadge, Badge, Button, Modal, Field, Input, Textarea, Table, Toggle, useToast, EmailNotice } from "@/components/ui";
 import UploadButton from "@/components/UploadButton";
 import { useGetQuery, useMutateMutation } from "@/store";
 import { api } from "@/lib/api";
@@ -67,7 +67,7 @@ export default function SchoolDetail({ params }) {
         <Card>
           <Table testid="school-principals" rows={s.principals} columns={[{ key: "name", label: "Name" }, { key: "email", label: "Email (masked)" }, { key: "mobile", label: "Mobile (masked)" }, { key: "status", label: "Status", render: (r) => <StatusBadge status={r.status} /> }, { key: "inv", label: "Invite expires", render: (r) => (r.status === "INVITED" ? dt(r.inviteExpires) : "—") }]} />
           <div className="flex gap-2 mt-4">
-            {s.principals.some((x) => x.status === "INVITED") && <Button variant="secondary" onClick={async () => { const r = await run({ url: `/admin/schools/${id}/principal/resend`, method: "POST" }); if (!r.error) setLink(r.data.inviteLink); }} data-testid="principal-resend">Resend invitation</Button>}
+            {s.principals.some((x) => x.status === "INVITED") && <Button variant="secondary" onClick={async () => { const r = await run({ url: `/admin/schools/${id}/principal/resend`, method: "POST" }); if (!r.error) setLink(r.data); }} data-testid="principal-resend">Resend invitation</Button>}
             <Button variant="secondary" onClick={() => setNewP({ name: "", email: "", mobile: "" })} data-testid="principal-change">Change Principal</Button>
           </div>
         </Card>
@@ -85,10 +85,10 @@ export default function SchoolDetail({ params }) {
         {impact && <p className="text-sm">This affects {impact.PRINCIPAL || 0} Principal(s), {impact.TEACHER || 0} teacher(s) and {impact.STUDENT || 0} student(s). {status?.status !== "ACTIVE" && "Staff sessions end immediately. Students keep access to courses they bought."}</p>}
         {status?.status === "SUSPENDED" && <Field label="Reason (required)" className="mt-4"><Textarea rows={2} value={status.reason} onChange={(e) => setStatus({ ...status, reason: e.target.value })} data-testid="status-reason" /></Field>}
       </Modal>
-      <Modal open={!!newP} onClose={() => setNewP(null)} title="Change Principal" testid="change-principal-modal" footer={<Button variant="danger" loading={saving} onClick={async () => { const r = await run({ url: `/admin/schools/${id}/principal`, method: "POST", body: newP }, "Principal changed"); if (!r.error) { setNewP(null); setLink(r.data.inviteLink); } }} data-testid="change-principal-submit">Replace Principal</Button>}>
+      <Modal open={!!newP} onClose={() => setNewP(null)} title="Change Principal" testid="change-principal-modal" footer={<Button variant="danger" loading={saving} onClick={async () => { const r = await run({ url: `/admin/schools/${id}/principal`, method: "POST", body: newP }, "Principal changed"); if (!r.error) { setNewP(null); setLink(r.data); } }} data-testid="change-principal-submit">Replace Principal</Button>}>
         {newP && <div className="space-y-3"><p className="text-xs text-grey">The current Principal is deactivated and kept in history. A new signature is required before certificates can be issued.</p>{["name", "email", "mobile"].map((k) => <Field key={k} label={k[0].toUpperCase() + k.slice(1)}><Input value={newP[k]} onChange={(e) => setNewP({ ...newP, [k]: e.target.value })} data-testid={`new-principal-${k}`} /></Field>)}</div>}
       </Modal>
-      <Modal open={!!link} onClose={() => setLink(null)} title="Invitation link" testid="invite-modal"><p className="text-xs bg-panel rounded-lg p-3 break-all">{typeof window !== "undefined" && window.location.origin}{link}</p></Modal>
+      <Modal open={!!link} onClose={() => setLink(null)} title="Invitation link" testid="invite-modal"><EmailNotice data={link} days="7 days" /><p className="text-xs bg-panel rounded-lg p-3 break-all mt-2" data-testid="invite-link">{typeof window !== "undefined" && window.location.origin}{link?.inviteLink}</p></Modal>
     </>
   );
 }
