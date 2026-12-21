@@ -34,13 +34,90 @@ export default function CheckoutModal({ course, open, onClose }) {
   };
   useEffect(() => { if (open && !quote) loadQuote(); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const startPayment = async () => {
-    setBusy(true);
-    try { setOrder(await api.post("/student/orders", { courseId: course.id, couponCode: quote?.couponCode })); setStep("gateway"); }
-    catch (e) { toast.error(e); }
-    setBusy(false);
-  };
+  // const startPayment = async () => {
+  //   setBusy(true);
+  //   try { setOrder(await api.post("/student/orders", { courseId: course.id, couponCode: quote?.couponCode })); setStep("gateway"); }
+  //   catch (e) { toast.error(e); }
+  //   setBusy(false);
+  // };
+const startPayment = async () => {
+  setBusy(true);
 
+  try {
+    const createdOrder = await api.post("/student/orders", {
+      courseId: course.id,
+      couponCode: quote?.couponCode,
+    });
+
+    setOrder(createdOrder);
+
+    if (createdOrder.simulated) {
+      setStep("gateway");
+      return;
+    }
+
+    if (!window.Razorpay) {
+      throw new Error("Razorpay Checkout failed to load");
+    }
+
+    const razorpay = new window.Razorpay({
+      key: createdOrder.keyId,
+      amount: createdOrder.amount,
+      currency: createdOrder.currency,
+      name: "Apna E-School",
+      description: course.title,
+      order_id: createdOrder.razorpayOrderId,
+      prefill: createdOrder.prefill,
+
+      handler: async (response) => {
+        try {
+          const verification = await api.post("/student/payments/verify", {
+            ...response,
+            method: "online",
+          });
+
+          dispatch(apiSlice.util.invalidateTags(["Data"]));
+          setResult({
+            ok: true,
+            invoiceNo: verification.invoiceNo,
+            orderId: verification.orderId,
+          });
+          setStep("result");
+        } catch (error) {
+          setResult({
+            ok: false,
+            message: errorMessage(error),
+          });
+          setStep("result");
+        }
+      },
+
+      modal: {
+        ondismiss: () => setBusy(false),
+      },
+
+      theme: {
+        color: "#0B1E3F",
+      },
+    });
+
+    razorpay.on("payment.failed", (response) => {
+      setResult({
+        ok: false,
+        message: response.error?.description || "Payment failed",
+      });
+      setStep("result");
+    });
+
+    razorpay.open();
+  } catch (error) {
+    toast.error(error);
+  } finally {
+    setBusy(false);
+  }
+};
+
+  
   const pay = async (outcome) => {
     setBusy(true);
     try {
@@ -56,7 +133,7 @@ export default function CheckoutModal({ course, open, onClose }) {
   const close = () => { setStep("summary"); setQuote(null); setOrder(null); setResult(null); onClose(); };
 
   return (
-    <Modal open={open} onClose={close} title={step === "gateway" ? "Razorpay Secure Checkout" : "Checkout"} testid="checkout-modal">
+   <Modal open={open} onClose={close} title={step === "gateway" ? "Razorpay Secure Checkout" : "Checkout"} testid="checkout-modal">
       {step === "summary" && (
         <div className="space-y-4">
           <div className="flex gap-3">
@@ -117,5 +194,6 @@ export default function CheckoutModal({ course, open, onClose }) {
         </div>
       )}
     </Modal>
+  
   );
 }

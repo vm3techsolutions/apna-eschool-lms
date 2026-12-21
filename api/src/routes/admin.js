@@ -321,7 +321,7 @@ r.post("/courses/:id/status", requirePerm("courses"), ah(async (req, res) => {
     const topics = c.chapters.flatMap((ch) => ch.topics);
     const resources = topics.flatMap((t) => t.resources);
     const checklist = [
-      { item: "Thumbnail", ok: !!c.thumbnail },
+      // { item: "Thumbnail", ok: !!c.thumbnail },
       { item: "Price set (or free)", ok: c.isFree || c.offerPrice > 0 || c.listPrice > 0 },
       { item: "At least one lesson", ok: resources.length > 0 },
       { item: "At least one free preview", ok: topics.some((t) => t.isFreePreview) },
