@@ -20,4 +20,11 @@ export const api = {
     fd.append("file", file);
     return http.post(`/uploads?kind=${kind}`, fd).then((r) => r.data);
   },
+  // Course media → AWS S3 (through the API). durationSec is read from the file in the browser for videos.
+  uploadMedia: (kind, file, { durationSec, onProgress } = {}) => {
+    const fd = new FormData();
+    if (durationSec) fd.append("durationSec", String(durationSec));
+    fd.append("file", file);
+    return http.post(`/media/upload?kind=${kind}`, fd, { timeout: 0, onUploadProgress: (e) => onProgress?.(e.total ? Math.round((e.loaded / e.total) * 100) : 0) }).then((r) => r.data);
+  },
 };

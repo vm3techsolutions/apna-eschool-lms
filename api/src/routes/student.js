@@ -5,13 +5,14 @@ const prisma = require("../lib/prisma");
 const { ah, validate, HttpError } = require("../lib/http");
 const { authenticate, requireRole } = require("../lib/auth");
 const { activeEnrollment, assignedCourseIds, audit, notify, expiryFor } = require("../lib/services");
-const { studentProgress } = require("../lib/progress");
-const { outline, courseInclude } = require("./public");
+const crypto = require("crypto");
+const { studentProgress, courseTree, mergeRanges, sumRanges } = require("../lib/progress");
+const storage = require("../lib/storage");
+const { outline, courseInclude } = require("../lib/curriculum");
 const pay = require("../lib/payments");
 
 const r = express.Router();
 r.use(authenticate, requireRole("STUDENT"));
-const COMPLETE_AT = 0.9; // video completes at 90% watched (opening alone never completes)
 
 r.get("/home", ah(async (req, res) => {
   const me = req.user;
@@ -27,14 +28,14 @@ r.get("/home", ah(async (req, res) => {
     prisma.progress.findMany({ where: { studentId: me.id }, orderBy: { updatedAt: "desc" }, take: 5, include: { resource: { select: { title: true, type: true } } } }),
   ]);
   const subjects = {};
-  enr.forEach((e) => { const pc = prog.perCourse[e.courseId]; if (!pc) return; const s = (subjects[e.course.subject] ||= { done: 0, total: 0 }); s.done += pc.done; s.total += pc.total; });
+  enr.forEach((e) => { const pc = prog.perCourse[e.courseId]; if (!pc) return; const s = (subjects[e.course.subject] ||= { score: 0, total: 0 }); s.score += pc.pct * pc.total; s.total += pc.total; });
   const cls = me.classId ? await prisma.academicClass.findUnique({ where: { id: me.classId }, include: { sections: { where: { id: me.sectionId || "" } } } }) : null;
   res.json({
     profile: { name: me.name, className: cls ? `${cls.name}${cls.sections[0] ? " - " + cls.sections[0].name : ""}` : null, board: me.board, school: me.school?.displayName || null, independent: !me.schoolId },
     courses: enr.map((e) => ({ id: e.course.id, title: e.course.title, subject: e.course.subject, thumbnail: e.course.thumbnail, expiresAt: e.expiresAt, ...(prog.perCourse[e.courseId] || {}) })),
     continue: last ? { courseId: last.resource.topic.chapter.course.id, courseTitle: last.resource.topic.chapter.course.title, resourceId: last.resourceId, title: last.resource.title, positionSec: last.positionSec } : null,
     overall: prog.pct,
-    subjects: Object.entries(subjects).map(([name, v]) => ({ name, pct: v.total ? Math.round((v.done / v.total) * 100) : 0 })),
+    subjects: Object.entries(subjects).map(([name, v]) => ({ name, pct: v.total ? Math.round(v.score / v.total) : 0 })),
     week: { lessonsCompleted: weekDone, testsAttempted: weekAttempts, minutes: Math.round((weekWatch._sum.watchedSec || 0) / 60) },
     recent: recent.map((p) => ({ title: p.resource.title, type: p.resource.type, at: p.updatedAt, courseId: p.courseId, resourceId: p.resourceId })),
     notifications,
@@ -54,45 +55,114 @@ r.get("/access", ah(async (req, res) => {
   });
 }));
 
-r.get("/courses/:id/learn", ah(async (req, res) => {
-  const c = await prisma.course.findUnique({ where: { id: req.params.id }, include: courseInclude });
+async function learnableCourse(req, courseId) {
+  const c = await prisma.course.findUnique({ where: { id: courseId }, include: courseInclude });
   if (!c || c.status !== "PUBLISHED") throw new HttpError(404, "Course not found");
   if (c.visibility === "SCHOOL") {
     const ok = req.user.schoolId && (await prisma.schoolCourse.findUnique({ where: { schoolId_courseId: { schoolId: req.user.schoolId, courseId: c.id } } }));
     if (!ok) throw new HttpError(403, "This course is not available to you");
   }
-  const enr = await activeEnrollment(req.user.id, c.id);
-  const o = outline(c, { withContent: true, unlocked: !!enr });
-  const prog = await prisma.progress.findMany({ where: { studentId: req.user.id, courseId: c.id } });
-  const pm = Object.fromEntries(prog.map((p) => [p.resourceId, { positionSec: p.positionSec, completed: p.completed, watchedSec: p.watchedSec }]));
-  res.json({ course: o, enrolled: !!enr, expiresAt: enr?.expiresAt || null, progress: pm });
-}));
-
-async function assertResourceAccess(req, resourceId) {
-  const res = await prisma.resource.findUnique({ where: { id: resourceId }, include: { topic: { include: { chapter: true } } } });
-  if (!res) throw new HttpError(404, "Resource not found");
-  const courseId = res.topic.chapter.courseId;
-  const enr = await activeEnrollment(req.user.id, courseId);
-  if (!enr && !res.topic.isFreePreview) throw new HttpError(403, "Enrol in this course to access this lesson");
-  return { res, courseId };
+  return c;
+}
+async function progressPayload(studentId, c) {
+  const rows = await prisma.progress.findMany({ where: { studentId, courseId: c.id } });
+  return courseTree(c, rows);
 }
 
-// Periodic progress save from the player (every ~10s and on pause/exit)
+r.get("/courses/:id/learn", ah(async (req, res) => {
+  const c = await learnableCourse(req, req.params.id);
+  const enr = await activeEnrollment(req.user.id, c.id);
+  const o = outline(c, { withContent: true, unlocked: !!enr });
+  res.json({ course: o, enrolled: !!enr, expiresAt: enr?.expiresAt || null, completionThreshold: c.completionThreshold, tree: await progressPayload(req.user.id, c) });
+}));
+r.get("/courses/:id/progress", ah(async (req, res) => {
+  const c = await learnableCourse(req, req.params.id);
+  res.json(await progressPayload(req.user.id, c));
+}));
+
+// Lesson access: live resource + active enrolment (or a free-preview topic). Never trusts the client.
+async function assertResourceAccess(req, resourceId) {
+  const res = await prisma.resource.findFirst({ where: { id: resourceId, deletedAt: null, topic: { deletedAt: null, chapter: { deletedAt: null } } }, include: { topic: { include: { chapter: { include: { course: true } } } } } });
+  if (!res || res.topic.chapter.course.status !== "PUBLISHED") throw new HttpError(404, "Lesson not found");
+  const course = res.topic.chapter.course;
+  const enr = await activeEnrollment(req.user.id, course.id);
+  if (!enr && !res.topic.isFreePreview) throw new HttpError(403, "Enrol in this course to access this lesson");
+  return { res, courseId: course.id, course };
+}
+
+// Video source: signed S3 URL (4h, refreshed by the player on error), legacy file URL, or a sanitised embed.
+r.get("/resources/:id/video", ah(async (req, res) => {
+  const { res: r0 } = await assertResourceAccess(req, req.params.id);
+  if (r0.type !== "VIDEO") throw new HttpError(422, "Not a video lesson");
+  if (r0.source === "EMBED") return res.json({ kind: "embed", embedUrl: r0.embedUrl });
+  if (r0.assetId) {
+    const a = await prisma.mediaAsset.findUnique({ where: { id: r0.assetId } });
+    if (!a) throw new HttpError(404, "This video is unavailable right now");
+    return res.json({ kind: "file", url: await storage.signedUrl(a, { expiresIn: 4 * 3600 }), durationSec: r0.durationSec || a.durationSec });
+  }
+  if (!r0.url) throw new HttpError(404, "This video is unavailable right now");
+  res.json({ kind: "file", url: r0.url, durationSec: r0.durationSec });
+}));
+
+// PDF bytes, same-origin. Viewing needs lesson access; downloading additionally needs the admin's per-PDF permission.
+r.get("/resources/:id/file", ah(async (req, res) => {
+  const { res: r0 } = await assertResourceAccess(req, req.params.id);
+  if (r0.type !== "PDF") throw new HttpError(422, "Not a document");
+  const download = req.query.download === "1";
+  if (download && !r0.downloadable) throw new HttpError(403, "Downloading is not allowed for this document");
+  const name = `${r0.title.replace(/[^\w -]/g, "").trim() || "notes"}.pdf`;
+  if (r0.assetId) {
+    const a = await prisma.mediaAsset.findUnique({ where: { id: r0.assetId } });
+    if (!a) throw new HttpError(404, "This document is unavailable right now");
+    return storage.streamAsset({ ...a, originalName: name }, res, { download });
+  }
+  if (!r0.url) throw new HttpError(404, "This document is unavailable right now");
+  await storage.streamExternal(r0.url, name, res, { download });
+}));
+
+// Progress save. Videos send watched segments [[from,to]] (continuous playback only, never seeks); the server
+// merges them into unique watched ranges inside a row-locked transaction, so retries/duplicates/out-of-order
+// requests are harmless and completion can never be faked by seeking or re-watching.
+const progressZ = z.object({
+  resourceId: z.string(),
+  positionSec: z.number().min(0).max(86400),
+  durationSec: z.number().min(0).max(86400).optional().nullable(),
+  segments: z.array(z.tuple([z.number().min(0), z.number().min(0)])).max(500).default([]),
+  ended: z.boolean().optional(),
+  markComplete: z.boolean().optional(),
+  clientTs: z.number().optional(),
+});
 r.post("/progress", ah(async (req, res) => {
-  const b = validate(z.object({ resourceId: z.string(), positionSec: z.number().min(0), watchedDeltaSec: z.number().min(0).max(60).default(0), durationSec: z.number().min(0).optional(), markComplete: z.boolean().optional() }), req.body);
-  const { res: resource, courseId } = await assertResourceAccess(req, b.resourceId);
-  const prev = await prisma.progress.findUnique({ where: { studentId_resourceId: { studentId: req.user.id, resourceId: b.resourceId } } });
-  const watched = (prev?.watchedSec || 0) + Math.round(b.watchedDeltaSec);
-  const duration = resource.durationSec || b.durationSec || 0;
-  let completed = prev?.completed || false;
-  if (resource.type === "VIDEO" && duration > 0 && watched >= duration * COMPLETE_AT) completed = true;
-  if (resource.type === "PDF" && b.markComplete) completed = true;
-  const p = await prisma.progress.upsert({
-    where: { studentId_resourceId: { studentId: req.user.id, resourceId: b.resourceId } },
-    create: { studentId: req.user.id, resourceId: b.resourceId, courseId, positionSec: Math.round(b.positionSec), watchedSec: watched, completed },
-    update: { positionSec: Math.round(b.positionSec), watchedSec: watched, completed },
+  const b = validate(progressZ, req.body);
+  const { res: resource, courseId, course } = await assertResourceAccess(req, b.resourceId);
+  if (resource.type === "QUIZ" || resource.type === "PRACTICE") throw new HttpError(422, "Quizzes complete on submission");
+  const studentId = req.user.id;
+  const clientAt = b.clientTs && Math.abs(b.clientTs - Date.now()) < 7 * 86400000 ? new Date(b.clientTs) : new Date();
+  const threshold = (course.completionThreshold || 90) / 100;
+  const out = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`INSERT INTO "Progress" ("id", "studentId", "resourceId", "courseId", "updatedAt") VALUES (${crypto.randomUUID()}, ${studentId}, ${resource.id}, ${courseId}, NOW()) ON CONFLICT ("studentId", "resourceId") DO NOTHING`;
+    const [row] = await tx.$queryRaw`SELECT * FROM "Progress" WHERE "studentId" = ${studentId} AND "resourceId" = ${resource.id} FOR UPDATE`;
+    const data = { topicId: resource.topicId, chapterId: resource.topic.chapterId, subjectId: resource.topic.chapter.subjectId };
+    if (resource.type === "VIDEO") {
+      const duration = Math.round(resource.durationSec || Math.max(row.durationSec || 0, b.durationSec || 0)) || null;
+      const cap = duration ? duration + 1 : 86400;
+      const segs = b.segments.map(([a, z2]) => [Math.min(a, cap), Math.min(z2, cap)]).filter(([a, z2]) => z2 > a && z2 - a <= 900);
+      const ranges = mergeRanges([...(row.watchedRanges || []), ...segs]);
+      const watched = Math.min(sumRanges(ranges), duration || Infinity);
+      const ratio = duration ? watched / duration : 0;
+      const completed = row.completed || (duration > 0 && ratio >= threshold);
+      Object.assign(data, { watchedRanges: ranges, watchedSec: watched, durationSec: duration, pct: completed ? 100 : Math.min(99, Math.floor(ratio * 100)), completed });
+      if (completed && !row.completed) data.completedAt = new Date();
+    } else if (resource.type === "PDF") {
+      const completed = row.completed || !!b.markComplete;
+      Object.assign(data, { completed, pct: completed ? 100 : 0 });
+      if (completed && !row.completed) data.completedAt = new Date();
+    }
+    // Only the newest client report may move the resume position (protects against out-of-order saves).
+    if (!row.positionAt || clientAt >= row.positionAt) Object.assign(data, { positionSec: Math.round(b.positionSec), positionAt: clientAt });
+    return tx.progress.update({ where: { id: row.id }, data });
   });
-  res.json({ completed: p.completed, watchedSec: p.watchedSec, positionSec: p.positionSec });
+  res.json({ resourceId: out.resourceId, completed: out.completed, pct: out.pct, watchedSec: out.watchedSec, durationSec: out.durationSec, positionSec: out.positionSec, status: out.completed ? "COMPLETED" : "IN_PROGRESS", newlyCompleted: out.completed && out.completedAt && Date.now() - out.completedAt.getTime() < 3000 });
 }));
 
 // Quiz / practice submission — evaluated server-side
@@ -117,8 +187,8 @@ r.post("/quiz/:resourceId/submit", ah(async (req, res) => {
   const attempt = await prisma.quizAttempt.create({ data: { studentId: req.user.id, resourceId: resource.id, courseId, kind: resource.type === "QUIZ" ? "CHAPTER_QUIZ" : "PRACTICE", score, total, answers: b.answers } });
   await prisma.progress.upsert({
     where: { studentId_resourceId: { studentId: req.user.id, resourceId: resource.id } },
-    create: { studentId: req.user.id, resourceId: resource.id, courseId, completed: true },
-    update: { completed: true },
+    create: { studentId: req.user.id, resourceId: resource.id, courseId, topicId: resource.topicId, chapterId: resource.topic.chapterId, subjectId: resource.topic.chapter.subjectId, completed: true, pct: 100, completedAt: new Date() },
+    update: { completed: true, pct: 100 },
   });
   res.json({ attemptId: attempt.id, score, total, accuracy: total ? Math.round((score / total) * 100) : 0, passed: quiz.passMark ? score >= quiz.passMark : true, results, timedOut: b.timedOut });
 }));

@@ -14,8 +14,8 @@ import pytest
 API = "http://localhost:8001/api"
 PRINCIPAL_LOGIN = {"identifier": "principal@dpa.edu.in", "password": "Demo@1234"}
 DPA_SCHOOL_CODE = "AES10234"
-CLASS10_ID = "5114ee48-5b36-4c35-9478-2ed16dcac0fa"
-SECTION_B_ID = "86b27a76-7fbf-4bcf-a287-4b513c8d6695"  # Section B has no class teacher assigned
+CLASS10_ID = "1a5d12a4-d95b-4640-92f8-b3a350008a56"
+SECTION_B_ID = "bd68618b-2c24-4d6e-81bb-d7d1f9330065"  # Section B has no class teacher assigned
 
 
 def _unique():

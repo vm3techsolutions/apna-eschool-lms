@@ -234,12 +234,37 @@ model RegistrationRequest {
 
 model MasterData {
   id        String  @id @default(uuid())
-  type      String  // BOARD | CLASS | STREAM | SUBJECT | EXAM | LANGUAGE | STATE
+  type      String  // BOARD | MEDIUM | CLASS | STREAM | SUBJECT | EXAM | LANGUAGE | STATE
   name      String
+  grade     Int?    // CLASS only: numeric grade used by courses / schools
   sortOrder Int     @default(0)
   active    Boolean @default(true)
 
   @@unique([type, name])
+}
+
+// Valid Board -> Medium -> Class combinations (drives dependent selects; enforced server-side).
+model CurriculumMap {
+  id       String @id @default(uuid())
+  boardId  String
+  mediumId String
+  classId  String
+
+  @@unique([boardId, mediumId, classId])
+  @@index([boardId, mediumId])
+}
+
+// Files stored in AWS S3 (private bucket). Course records reference assets by id.
+model MediaAsset {
+  id           String   @id @default(uuid())
+  kind         String   // THUMBNAIL | VIDEO | PDF
+  key          String   @unique
+  contentType  String
+  sizeBytes    Int
+  originalName String
+  durationSec  Int?
+  createdBy    String?
+  createdAt    DateTime @default(now())
 }
 
 model Course {
@@ -249,9 +274,16 @@ model Course {
   title        String
   description  String
   board        String
+  medium       String?
   classes      Int[]
-  subject      String
+  subject      String       // primary subject (first subject) for catalogue filters
   thumbnail    String?
+  thumbnailAssetId String?
+  completionThreshold Int   @default(90) // % of a video that must be watched to complete it
+  draft        Json?        // pending updates; never visible to students until applied
+  draftVersion Int          @default(0)
+  draftUpdatedAt DateTime?
+  draftUpdatedBy String?
   educatorName String?
   educatorBio  String?
   listPrice    Int          @default(0)
@@ -265,6 +297,7 @@ model Course {
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
 
+  subjects     Subject[]
   chapters     Chapter[]
   schools      SchoolCourse[]
   classLinks   ClassCourse[]
@@ -300,14 +333,29 @@ model StudentCourseAssignment {
   @@id([studentId, courseId])
 }
 
+model Subject {
+  id        String    @id @default(uuid())
+  courseId  String
+  course    Course    @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  name      String
+  order     Int       @default(0)
+  deletedAt DateTime?
+  chapters  Chapter[]
+
+  @@index([courseId])
+}
+
 model Chapter {
-  id       String  @id @default(uuid())
-  courseId String
-  course   Course  @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  title    String
+  id        String    @id @default(uuid())
+  courseId  String
+  course    Course    @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  subjectId String?
+  subject   Subject?  @relation(fields: [subjectId], references: [id])
+  title     String
   objectives String?
-  order    Int     @default(0)
-  topics   Topic[]
+  order     Int       @default(0)
+  deletedAt DateTime?
+  topics    Topic[]
 }
 
 // Topic with parentId = subtopic (Chapter -> Topic -> Subtopic -> Resources)
@@ -319,6 +367,7 @@ model Topic {
   title         String
   order         Int        @default(0)
   isFreePreview Boolean    @default(false)
+  deletedAt     DateTime?
   resources     Resource[]
 }
 
@@ -330,12 +379,14 @@ model Resource {
   title       String
   order       Int          @default(0)
   source      String       @default("UPLOAD") // UPLOAD | EMBED
-  url         String?
+  url         String?      // legacy / external file URL
+  assetId     String?      // S3 MediaAsset
   embedUrl    String?
   durationSec Int?
   processing  String       @default("READY") // PROCESSING | READY | FAILED
   downloadable Boolean     @default(false)
   quiz        Json?        // { durationSec, passMark, questions: [{id,type,text,options,correct,explanation,marks}] }
+  deletedAt   DateTime?
   progress    Progress[]
 }
 
@@ -411,9 +462,18 @@ model Progress {
   resourceId  String
   resource    Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
   courseId    String
+  subjectId   String?
+  chapterId   String?
+  topicId     String?
   positionSec Int      @default(0)
-  watchedSec  Int      @default(0)
+  watchedSec  Int      @default(0)  // unique seconds watched (union of watchedRanges)
+  watchedRanges Json   @default("[]") // [[startSec, endSec], ...] merged
+  durationSec Int?
+  pct         Int      @default(0)
   completed   Boolean  @default(false)
+  completedAt DateTime?
+  positionAt  DateTime? // client timestamp of the last accepted position (stale saves are ignored)
+  createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   @@unique([studentId, resourceId])

@@ -1,28 +1,27 @@
-# Apna E-School: Living Spec (Phase 1: core end-to-end journey)
+# Apna E-School: Living Spec
 
 ## Stack (as the SRS requires)
-- Frontend: Next.js App Router, JavaScript/JSX only (`/app/frontend/src/app`), Tailwind, Redux Toolkit + RTK Query (`src/store`), and Lucide icons. All calls go through `src/lib/api.js` to relative `/api`.
-- Backend: Node.js + Express (`/app/api/src`, port 8002), Prisma + PostgreSQL (`/app/api/prisma`), JWT in httpOnly cookies, and bcrypt.
-- POD-ONLY: `/app/backend/server.py` is a dev adapter. It starts Postgres (`api/scripts/dev-db.sh`, data in `/app/api/.pgdata`) and Express, then proxies `:8001/api` to `:8002`. It is not part of production. On Hostinger or AWS, run `node api/src/server.js` and `next start` behind a reverse proxy.
-- Reseed: `cd /app/api && node prisma/seed.js` (wipes the dev database and reseeds it).
+- Frontend: Next.js App Router, JavaScript/JSX only (`/app/frontend/src/app`), Tailwind, Redux Toolkit + RTK Query (`src/store`), and Lucide icons. All calls go through `src/lib/api.js` to relative `/api`. PDFs render with pdfjs-dist; its worker is copied to `public/pdf.worker.min.mjs` on postinstall.
+- Backend: Node.js + Express (`/app/api/src`, port 8002), Prisma + PostgreSQL (`/app/api/prisma`, migrations in `prisma/migrations`), JWT in httpOnly cookies, and bcrypt.
+- Media: AWS S3 private bucket (`src/lib/storage.js`). Env vars: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, AWS_S3_BUCKET. Uploads stream through the API (multer to a temp file, then a multipart S3 upload). The real file signature is checked before anything is stored.
+- POD-ONLY: `/app/backend/server.py` is a dev adapter. It runs a watchdog that starts Postgres (`api/scripts/dev-db.sh`, data in `/app/api/.pgdata`) and Express, then proxies `:8001/api` to `:8002`. It is not part of production.
+- Reseed: `cd /app/api && node prisma/seed.js` (wipes the dev database and reseeds it). Apply migrations with `npx prisma migrate deploy`.
 
 ## Roles and login
-- Students, teachers and principals sign in at `/login` with email, mobile or username plus a password. Principals can activate accounts at `/activate`.
-- Platform admins sign in at `/admin/login` with a password, then a one-time code (MFA). Admin sub-roles: SUPER_ADMIN, CONTENT_MANAGER, SUPPORT_EXECUTIVE, FINANCE_MANAGER and ONBOARDING_MANAGER. Each sub-role is limited to its permitted pages.
-- The server enforces RBAC and tenant scope on every query. Principals and teachers only see records from their own school.
+- Students, teachers and principals sign in at `/login`. Platform admins sign in at `/admin/login` with a password, then a one-time code. The server enforces RBAC and tenant scope; credentials are in `memory/test_credentials.md`.
 
-## Core flows
-1. Public site: home, course catalogue and detail (free preview), registration (independent, or school-linked pending approval), leads.
-2. Purchase: create order with coupon quote → simulated Razorpay → server HMAC verify (idempotent) → enrolment + GST invoice. Failure path records FAILED.
-3. Learning: player (video/notes/quiz), resume, progress %, quiz attempts.
-4. Principal: teachers, students (bulk add), classes/sections, approvals, course availability per class, progress, announcements, school profile.
-5. Teacher: assigned classes, students, courses, enrolment progress.
-6. Admin: dashboard KPIs/charts, schools (onboarding/detail), courses + curriculum builder, master data, users/support, sales & payments (orders, refunds, coupons), leads, audit log, admin users.
+## Course module (v2)
+- **Structure:** Course → Subject → Chapter → Topic (→ Subtopic) → Resource (VIDEO upload/embed, PDF, QUIZ, PRACTICE). A course can hold several subjects. `Course.subject` stores the first subject, used by catalogue filters. Removing an item soft-deletes it (`deletedAt`) so student progress is kept.
+- **Board → Medium → Class:** comes from master data (types BOARD, MEDIUM, CLASS with `grade`) plus `CurriculumMap` rows (the valid triples). Admins edit these in Master data → "Board · Medium · Class". The server rejects invalid combinations (`lib/curriculum.js assertCombination`). The UI resets dependent selections when an earlier one changes.
+- **Draft / Update flow:** the builder edits a draft document. "Save draft" (shown only when there are unsaved changes; "Save course" when creating) runs `PUT /api/admin/courses/:id/draft` with an optimistic `draftVersion` lock (stale saves get 409). "Update course" runs `POST /api/admin/courses/:id/apply` after a confirm modal. It applies everything in one transaction, updating rows by id and soft-deleting removed ones. Published courses must still pass the publish checklist. Students only ever see live rows.
+- **Preview:** `/admin/courses/:id/preview?source=live|draft` uses the shared `components/course/CoursePlayer.js` in preview mode: thumbnail, description, price, subjects and the full curriculum, with no tracking.
+- **Media endpoints:** `POST /api/media/upload?kind=THUMBNAIL|VIDEO|PDF` (admin); `GET /api/media/thumb/:id` (public redirect to a signed URL); `GET /api/media/:id/url` and `/:id/file` (admin preview). For students: `GET /api/student/resources/:id/video` (signed URL, legacy URL or embed) and `GET /api/student/resources/:id/file[?download=1]` (streams the PDF same-origin; download needs `Resource.downloadable`; viewing needs an entitlement or a free-preview topic).
+- **Progress:** `POST /api/student/progress` takes `{resourceId, positionSec, durationSec, segments:[[from,to]], ended, clientTs}`. The server merges segments into unique `watchedRanges` inside a row-locked transaction, so duplicates and retries are harmless and re-watching or seeking can't complete a video. A video completes when watched ≥ `Course.completionThreshold`% (admin sets 50–100, default 90). Stale positions (older `clientTs`) are ignored. Rows store student, course, subject, chapter, topic, resource, watched/total seconds, %, position and timestamps. The client queues segments in localStorage and flushes every 10s, on pause, on end, on lesson change, on page hide (sendBeacon) and on reconnect. YouTube and Vimeo are tracked through their player APIs.
+- **Aggregation:** `lib/progress.js courseTree/studentProgress`. Resource pct is 100 if completed, otherwise the watched % (videos); course, subject, chapter and topic pct is the mean over live resources. Status is Not started, In progress or Completed. Students, teachers, principals and admins (course → Enrolments tab) all use this same code.
 
 ## Resolved decisions
-- D-02: Teachers see nothing payment-based (no prices, paid status, invoices, revenue).
-- D-03/D-04: When a Principal assigns a course to a class, the course becomes available to that class only. Students still buy it, and access is granted only after the payment is verified.
-- Payments: Razorpay is SIMULATED in this phase (gateway="simulated"). No real money moves.
+- D-02: Teachers see nothing payment-based. D-03/D-04: assigning a course to a class only makes it available; students still buy it. Payments: Razorpay is SIMULATED.
+- Video completion threshold: set by the admin per course. PDF download: set by the admin per PDF (viewing is always allowed with access). Existing courses were migrated to one subject named after their old subject.
 
-## Open decisions (still not built; need product-owner input)
-Email/SMS provider (D-17), media/S3 storage, live Razorpay keys, refund lifecycle details, guardian consent, formal exams workflow, live classes/doubts, CMS, school-created courses, school suspension entitlement rules.
+## Open decisions
+Email/SMS provider, live Razorpay keys, refund lifecycle, guardian consent, formal exams workflow, live classes, CMS, school-created courses.

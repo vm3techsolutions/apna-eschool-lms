@@ -5,32 +5,7 @@ const { ah, validate, HttpError } = require("../lib/http");
 
 const r = express.Router();
 
-function outline(course, { withContent = false, unlocked = false } = {}) {
-  return {
-    ...course,
-    chapters: (course.chapters || []).sort((a, b) => a.order - b.order).map((ch) => {
-      const top = ch.topics.filter((t) => !t.parentId).sort((a, b) => a.order - b.order);
-      const mapTopic = (t) => {
-        const open = unlocked || t.isFreePreview;
-        return {
-          id: t.id, title: t.title, order: t.order, isFreePreview: t.isFreePreview, locked: !open,
-          resources: t.resources.sort((a, b) => a.order - b.order).map((res) => ({
-            id: res.id, type: res.type, title: res.title, durationSec: res.durationSec, source: res.source,
-            downloadable: res.downloadable,
-            ...(withContent && open ? { url: res.url, embedUrl: res.embedUrl, quiz: stripAnswers(res.quiz) } : {}),
-          })),
-          subtopics: ch.topics.filter((s) => s.parentId === t.id).sort((a, b) => a.order - b.order).map(mapTopic),
-        };
-      };
-      return { id: ch.id, title: ch.title, objectives: ch.objectives, order: ch.order, topics: top.map(mapTopic) };
-    }),
-  };
-}
-function stripAnswers(quiz) {
-  if (!quiz) return quiz;
-  return { ...quiz, questions: (quiz.questions || []).map(({ correct, explanation, ...q }) => q) };
-}
-const courseInclude = { chapters: { include: { topics: { include: { resources: true } } } } };
+const { outline, courseInclude } = require("../lib/curriculum");
 
 r.get("/courses", ah(async (req, res) => {
   const { board, subject, cls, q } = req.query;
@@ -47,6 +22,19 @@ r.get("/courses/:slug", ah(async (req, res) => {
   const c = await prisma.course.findUnique({ where: { slug: req.params.slug }, include: courseInclude });
   if (!c || c.status !== "PUBLISHED") throw new HttpError(404, "Course not found");
   res.json(outline(c, { withContent: true, unlocked: false }));
+}));
+
+// Free-preview video of a published course (S3 files get a short-lived signed URL).
+r.get("/resources/:id/preview-video", ah(async (req, res) => {
+  const x = await prisma.resource.findFirst({ where: { id: req.params.id, type: "VIDEO", deletedAt: null, topic: { deletedAt: null, isFreePreview: true, chapter: { deletedAt: null, course: { status: "PUBLISHED" } } } } });
+  if (!x) throw new HttpError(404, "Preview not available");
+  if (x.embedUrl) return res.json({ embedUrl: x.embedUrl });
+  if (x.assetId) {
+    const a = await prisma.mediaAsset.findUnique({ where: { id: x.assetId } });
+    if (!a) throw new HttpError(404, "Preview not available");
+    return res.json({ url: await require("../lib/storage").signedUrl(a, { expiresIn: 3600 }) });
+  }
+  res.json({ url: x.url });
 }));
 
 r.get("/filters", ah(async (_req, res) => {
