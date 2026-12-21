@@ -1,0 +1,119 @@
+{
+  "iteration": 2,
+  "summary": "Full acceptance-matrix coverage for the Apna E-School admin course builder (draft/update workflow, multi-subject curriculum, board/medium/class validation, admin preview), student video/PDF progress tracking and prev/next navigation, and cross-role status-pill consistency. 7 backend pytest files (13 tests, 2 skips due to pre-consumed fixture state from repeated runs, 0 failures) + 8 named browser checks (all passing, 1 re-run through the public preview ingress URL). All 8 acceptance-matrix criteria exercised with both lanes where the criterion has an API surface.",
+  "passed": 15,
+  "failed": 0,
+  "bugs": [],
+  "action_items": [
+    "Seeded sample video assets (e.g. https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4) now return 403 Access Denied from Google Cloud Storage (public ACL appears revoked upstream) -- confirmed from both curl and an in-browser fetch. This blocks exercising REAL <video> element playback end-to-end in a browser check; completion/resume logic was instead verified via the same /api/student/progress endpoint the player's tracker calls, plus UI assertions on the resulting status pills/sidebar icons/resume hint. Recommend re-pointing seed videos at a reliably public sample host (e.g. a self-hosted asset or a GCS bucket you control) so real playback can be exercised in future iterations.",
+    "Pre-existing iteration-1 backend tests (test_class_assignment_not_entitled.py and similar) now fail against the current build/seed state (e.g. /api/admin/dashboard returns 403 instead of 401 for unauthenticated calls, and /learn no longer returns an inline 'progress' key now that course progress has moved to a dedicated /progress endpoint per the v2 course module). These are outside this iteration's acceptance_matrix (which covers the new course-builder/progress features) and were not modified or re-targeted; flagging so a future iteration can decide whether to update or retire them."
+  ],
+  "retest_needed": false,
+  "checks": [
+    {
+      "criterion": "Admin builder draft/update flow: save appears only on unsaved changes; edits go to pending updates; explicit Update applies them; stale saves 409",
+      "name": "test_tscheck_draft_update_flow (backend)",
+      "lane": "backend",
+      "status": "passed",
+      "evidence": "PUT /admin/courses/:id/draft 200 (price 2499->2399, draftVersion bumped); GET /public/courses/cbse-class-10-science still 2499 before apply; stale PUT with old baseVersion -> 409; POST /apply 200 -> public price becomes 2399; restore cycle (2399->2499) applied 200, final public price verified back at 2499."
+    },
+    {
+      "criterion": "Admin builder draft/update flow (UI)",
+      "name": "admin-draft-update-flow",
+      "lane": "browser",
+      "status": "passed",
+      "evidence": "no-changes/no save-draft with clean form -> edit price+description shows unsaved-bar+save-draft -> save-draft shows pending-bar+update-course while public API still returns old price -> update-course+confirm-update applies, public API returns 2399, persists across reload -> price/description restored via a second save+apply cycle, public API back at 2499 (seeded row left unchanged net)."
+    },
+    {
+      "criterion": "Course creation and editable price/description/subjects; multi-subject curriculum with independent chapters/topics/resources incl. EMBED video",
+      "name": "test_tscheck_course_creation_subjects (backend)",
+      "lane": "backend",
+      "status": "passed",
+      "evidence": "POST /admin/courses 201 (tscheck-multi-subject-course); PUT draft adds 2nd subject 'Science' with chapter/topic/EMBED(youtube) resource -> 200; POST apply 200; GET detail shows subjects.length===2 and resource.source==='EMBED'; removing the subject + apply -> subjects.length back to 1 (soft-deleted)."
+    },
+    {
+      "criterion": "Course creation and multi-subject curriculum (UI)",
+      "name": "course-creation-multi-subject",
+      "lane": "browser",
+      "status": "passed",
+      "evidence": "btn-new-course modal filled (title/description/board/medium/class/prices/subject) -> new-course-submit POSTs and opens builder; curriculum-add-subject -> 2 builder-subject rows; added chapter/topic/EMBED(youtube) resource via resource-modal; save-draft+update-course+confirm-update; after reload, Curriculum tab shows builder-subject count===2."
+    },
+    {
+      "criterion": "Dependent Board -> Medium -> Class selection enforced in frontend and backend",
+      "name": "test_tscheck_board_medium_class_validation (backend)",
+      "lane": "backend",
+      "status": "passed",
+      "evidence": "POST /admin/courses with board=ICSE, medium=Hindi -> 422; board=ICSE, medium=English, classes=[12] -> 422; board=ICSE, medium=English, classes=[9] -> 201 and GET detail confirms the stored combination."
+    },
+    {
+      "criterion": "Dependent Board -> Medium -> Class selection (UI)",
+      "name": "board-medium-class-dependent-select",
+      "lane": "browser",
+      "status": "passed",
+      "evidence": "course-medium disabled until a board is chosen; CBSE offers English+Hindi; switching to ICSE resets the now-invalid Hindi medium to empty and the medium list excludes Hindi; ICSE+English class list excludes Class 12; direct POST /api/admin/courses with ICSE+Hindi -> 422. Re-ran once through the public ingress URL (apna-school-2--89bw5q1h.preview.emergentagent.com) -- passed there too."
+    },
+    {
+      "criterion": "Admin preview of the full student experience (live/draft source)",
+      "name": "test_tscheck_admin_preview (backend)",
+      "lane": "backend",
+      "status": "passed",
+      "evidence": "GET /admin/courses/:id/preview?source=live 200, course title/price/subjects/chapters/resources present; ?source=draft falls back to source='live' when no pending draft exists (skipped automatically if another test left a pending draft, to avoid a false negative)."
+    },
+    {
+      "criterion": "Admin preview of the full student experience (UI)",
+      "name": "admin-preview-student-experience",
+      "lane": "browser",
+      "status": "passed",
+      "evidence": "preview-live opens a new tab showing player-course-title matching 'CBSE Class 10 Science' and player-curriculum rendered."
+    },
+    {
+      "criterion": "Video completion/progress tracking is accurate and server-computed",
+      "name": "test_tscheck_video_progress (backend)",
+      "lane": "backend",
+      "status": "passed",
+      "evidence": "3x POST /student/progress segments [[0,5]] -> pct 33, completed:false; seek [[14,15]] ended:true -> still completed:false; segments [[0,15]] ended:true -> completed:true, pct 100 (verified via GET /student/courses/:id/progress tree). A second test confirms watchedSec never regresses on a stale clientTs resend. (1 run skipped: a prior run had already consumed the only NOT_STARTED 15s fixture video for this seeded student -- expected with repeated executions, not a failure.)"
+    },
+    {
+      "criterion": "Video completion/progress tracking (UI, incl. status pills + resume)",
+      "name": "student-video-progress-and-resume",
+      "lane": "browser",
+      "status": "passed",
+      "evidence": "After driving the resource to 100% via the same /api/student/progress endpoint the player posts to, the sidebar shows lesson-status-completed for that lesson, player-course-status/player-progress-text are visible, and GET progress confirms completed:true/pct:100; a second, partially-watched resource shows a 'resumed at' hint in video-threshold-hint on reload. NOTE: real <video> playback could not be driven end-to-end because the seeded sample video host (commondatastorage.googleapis.com/gtv-videos-bucket) now returns 403 Access Denied to outbound requests from this sandbox (confirmed via curl and page.request) -- see action_items."
+    },
+    {
+      "criterion": "Previous/Next navigation across topics/chapters, disabled at the ends, ?r= persists on refresh",
+      "name": "lesson-prev-next-navigation",
+      "lane": "browser",
+      "status": "passed",
+      "evidence": "lesson-prev disabled on the first curriculum resource; lesson-next click updates the ?r= URL; refresh stays on the same lesson; lesson-prev returns to the first lesson's URL; navigating to the course's last resource shows lesson-next disabled."
+    },
+    {
+      "criterion": "PDF viewer renders all pages with zoom/fit/page controls; download only for downloadable resources; 403 for non-enrolled on non-free-preview PDFs",
+      "name": "test_tscheck_pdf_resources_permissions (backend)",
+      "lane": "backend",
+      "status": "passed",
+      "evidence": "GET /student/resources/:downloadableId/file -> 200 application/pdf %PDF bytes; ?download=1 -> 200 attachment Content-Disposition + %PDF bytes; view-only resource: view 200, ?download=1 -> 403; a freshly self-registered TEST_ student (non-enrolled) gets 403 on a non-free-preview PDF resource."
+    },
+    {
+      "criterion": "PDF viewer and downloads (UI)",
+      "name": "pdf-viewer-and-download-permissions",
+      "lane": "browser",
+      "status": "passed",
+      "evidence": "Downloadable PDF lesson renders pdf-page-1/pdf-page-count and shows pdf-download; view-only PDF lesson renders pages but pdf-download has count 0; cross-checked against the same file/download API assertions as the backend test."
+    },
+    {
+      "criterion": "Not started/In progress/Completed statuses consistent across student view, teacher enrolments, and admin Enrolments tab",
+      "name": "test_tscheck_status_consistency (backend)",
+      "lane": "backend",
+      "status": "passed",
+      "evidence": "GET /student/courses/:id/progress course.pct compared to GET /teacher/enrolments?courseId=:id row for student@dpa.edu.in (equal) and to admin GET /admin/courses/:id enrollments[].progress.pct for the same student (equal)."
+    },
+    {
+      "criterion": "Status pills consistency (UI)",
+      "name": "status-pills-consistency-across-roles",
+      "lane": "browser",
+      "status": "passed",
+      "evidence": "Student player shows player-course-status/player-progress-text ('In progress 42% - 5/15 completed'); teacher's /teacher/enrolments table (filtered to the same course) shows the same 42% for Ananya via the enrolments-table; API-level pct equality cross-checked (teacher pct 42 == student pct 42)."
+    }
+  ]
+}

@@ -11,8 +11,8 @@ const IMG = {
   c4: "https://images.unsplash.com/photo-1573894999291-f440466112cc?crop=entropy&cs=srgb&fm=jpg&q=80&w=800",
   c5: "https://images.pexels.com/photos/3231359/pexels-photo-3231359.jpeg?auto=compress&cs=tinysrgb&w=800",
 };
-const VIDEO = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4";
-const VIDEO2 = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4";
+const VIDEO = "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4";
+const VIDEO2 = "https://test-videos.co.uk/vids/jellyfish/mp4/h264/360/Jellyfish_360_10s_1MB.mp4";
 const PDF = "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf";
 
 const quiz = (topic) => ({
@@ -26,37 +26,43 @@ const quiz = (topic) => ({
 });
 
 async function courseWithCurriculum(data, chapters) {
-  return prisma.course.create({
-    data: {
-      ...data,
-      chapters: {
-        create: chapters.map((ch, ci) => ({
-          title: ch.title, objectives: ch.objectives, order: ci,
-          topics: {
-            create: ch.topics.map((t, ti) => ({
-              title: t, order: ti, isFreePreview: ci === 0 && ti === 0,
-              resources: {
-                create: [
-                  { type: "VIDEO", title: `${t} — Video lesson`, url: ti % 2 ? VIDEO2 : VIDEO, durationSec: 15, order: 0 },
-                  { type: "PDF", title: `${t} — Notes`, url: PDF, order: 1, downloadable: true },
-                  ...(ti === ch.topics.length - 1 ? [{ type: "QUIZ", title: `${ch.title} — Chapter quiz`, order: 2, quiz: quiz(t) }] : []),
-                ],
-              },
-            })),
-          },
-        })),
+  const course = await prisma.course.create({ data: { medium: "English", ...data, subjects: { create: [{ name: data.subject, order: 0 }] } }, include: { subjects: true } });
+  for (const [ci, ch] of chapters.entries()) {
+    await prisma.chapter.create({
+      data: {
+        courseId: course.id, subjectId: course.subjects[0].id, title: ch.title, objectives: ch.objectives, order: ci,
+        topics: {
+          create: ch.topics.map((t, ti) => ({
+            title: t, order: ti, isFreePreview: ci === 0 && ti === 0,
+            resources: {
+              create: [
+                { type: "VIDEO", title: `${t} — Video lesson`, url: ti % 2 ? VIDEO2 : VIDEO, durationSec: 10, order: 0 },
+                { type: "PDF", title: `${t} — Notes`, url: PDF, order: 1, downloadable: ti % 2 === 0 },
+                ...(ti === ch.topics.length - 1 ? [{ type: "QUIZ", title: `${ch.title} — Chapter quiz`, order: 2, quiz: quiz(t) }] : []),
+              ],
+            },
+          })),
+        },
       },
-    },
-  });
+    });
+  }
+  return course;
 }
 
 async function main() {
-  const tables = ["AuditLog", "Notification", "Announcement", "QuizAttempt", "Progress", "WebhookEvent", "Order", "Coupon", "Enrollment", "Resource", "Topic", "Chapter", "ClassCourse", "SchoolCourse", "StudentCourseAssignment", "Course", "MasterData", "RegistrationRequest", "TeacherAssignment", "Section", "AcademicClass", "OtpChallenge", "Session", "User", "School", "Lead"];
+  const tables = ["Subject", "MediaAsset", "CurriculumMap", "AuditLog", "Notification", "Announcement", "QuizAttempt", "Progress", "WebhookEvent", "Order", "Coupon", "Enrollment", "Resource", "Topic", "Chapter", "ClassCourse", "SchoolCourse", "StudentCourseAssignment", "Course", "MasterData", "RegistrationRequest", "TeacherAssignment", "Section", "AcademicClass", "OtpChallenge", "Session", "User", "School", "Lead"];
   await prisma.$executeRawUnsafe(`TRUNCATE ${tables.map((t) => `"${t}"`).join(", ")} CASCADE`);
   const pw = await bcrypt.hash("Demo@1234", 10);
 
   const master = { BOARD: ["CBSE", "ICSE", "Maharashtra State Board"], SUBJECT: ["Mathematics", "Science", "Physics", "English", "Social Science"], EXAM: ["JEE", "NEET", "UPSC", "MPSC", "Olympiad", "Scholarship"], LANGUAGE: ["English", "Hindi", "Marathi"], STREAM: ["Science", "Commerce", "Arts"], STATE: ["Maharashtra", "Delhi", "Karnataka", "Gujarat"] };
+  master.MEDIUM = ["English", "Hindi", "Marathi"];
   for (const [type, names] of Object.entries(master)) await prisma.masterData.createMany({ data: names.map((name, i) => ({ type, name, sortOrder: i })) });
+  await prisma.masterData.createMany({ data: [...Array(12)].map((_, i) => ({ type: "CLASS", name: `Class ${i + 1}`, grade: i + 1, sortOrder: i + 1 })) });
+  // Valid Board -> Medium -> Class combinations (demo): CBSE English/Hindi 1-12, ICSE English 1-10, State Board English/Marathi 1-12
+  const md = await prisma.masterData.findMany({ where: { type: { in: ["BOARD", "MEDIUM", "CLASS"] } } });
+  const mid = (type, name) => md.find((m) => m.type === type && m.name === name).id;
+  const combos = [["CBSE", "English", 12], ["CBSE", "Hindi", 12], ["ICSE", "English", 10], ["Maharashtra State Board", "English", 12], ["Maharashtra State Board", "Marathi", 12]];
+  for (const [b, m, upTo] of combos) await prisma.curriculumMap.createMany({ data: [...Array(upTo)].map((_, i) => ({ boardId: mid("BOARD", b), mediumId: mid("MEDIUM", m), classId: mid("CLASS", `Class ${i + 1}`) })) });
 
   // Admins (two active Super Admins minimum)
   await prisma.user.createMany({ data: [
@@ -110,7 +116,7 @@ async function main() {
     [{ title: "Kinematics", topics: ["Motion in a Straight Line", "Projectile Motion"] }]);
   const english = await courseWithCurriculum({ slug: "spoken-english-basics", code: "ENGFREE", title: "Spoken English Basics (Free)", description: "A free starter course on everyday spoken English for school students.", board: "CBSE", classes: [6, 7, 8, 9, 10], subject: "English", thumbnail: IMG.c4, educatorName: "Meera Pillai", listPrice: 0, offerPrice: 0, isFree: true, status: "PUBLISHED", visibility: "GLOBAL" },
     [{ title: "Introductions", topics: ["Greeting People", "Talking About Yourself"] }]);
-  await courseWithCurriculum({ slug: "maharashtra-board-class-10-marathi-draft", code: "C10MAR", title: "Class 10 Marathi (Draft)", description: "Draft course awaiting content review before publishing.", board: "Maharashtra State Board", classes: [10], subject: "English", listPrice: 1999, offerPrice: 1499, status: "IN_REVIEW", visibility: "GLOBAL" },
+  await courseWithCurriculum({ slug: "maharashtra-board-class-10-marathi-draft", medium: "Marathi", code: "C10MAR", title: "Class 10 Marathi (Draft)", description: "Draft course awaiting content review before publishing.", board: "Maharashtra State Board", classes: [10], subject: "English", listPrice: 1999, offerPrice: 1499, status: "IN_REVIEW", visibility: "GLOBAL" },
     [{ title: "Gadya", topics: ["Path 1"] }]);
 
   await prisma.schoolCourse.createMany({ data: [maths10, science10, maths9, english].map((c) => ({ schoolId: school.id, courseId: c.id })) });
@@ -147,7 +153,8 @@ async function main() {
 
   // Some progress for Ananya
   const res = await prisma.resource.findMany({ where: { topic: { chapter: { courseId: maths10.id } } }, orderBy: [{ topic: { chapter: { order: "asc" } } }, { topic: { order: "asc" } }, { order: "asc" }], take: 3 });
-  for (const [i, r] of res.entries()) await prisma.progress.create({ data: { studentId: ananya.id, resourceId: r.id, courseId: maths10.id, positionSec: i === 2 ? 5 : 15, watchedSec: i === 2 ? 5 : 15, completed: i < 2 } });
+  for (const [i, r] of res.entries()) await prisma.progress.create({ data: { studentId: ananya.id, resourceId: r.id, courseId: maths10.id, positionSec: i === 2 ? 4 : 10, watchedSec: i === 2 ? 4 : 10, watchedRanges: [[0, i === 2 ? 4 : 10]], durationSec: r.durationSec, pct: i < 2 ? 100 : r.type === "VIDEO" ? 40 : 0, completed: i < 2, completedAt: i < 2 ? new Date() : null, topicId: r.topicId } });
+  await prisma.$executeRawUnsafe(`UPDATE "Progress" p SET "chapterId" = t."chapterId", "subjectId" = c."subjectId" FROM "Topic" t JOIN "Chapter" c ON c."id" = t."chapterId" WHERE t."id" = p."topicId"`);
 
   await prisma.coupon.createMany({ data: [
     { code: "WELCOME20", type: "PERCENT", value: 20, maxDiscount: 1000, perUserLimit: 1, usageLimit: 500 },

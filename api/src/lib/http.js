@@ -42,6 +42,13 @@ function errorHandler(err, req, res, _next) {
     return res.status(409).json({ detail: `Duplicate value for ${(err.meta?.target || []).join(", ")}` });
   }
   if (err.code === "P2025") return res.status(404).json({ detail: "Not found" });
+  if (err.name === "MulterError") return res.status(err.code === "LIMIT_FILE_SIZE" ? 413 : 422).json({ detail: err.code === "LIMIT_FILE_SIZE" ? "File is too large" : err.message });
+  if (err.$metadata) { // AWS SDK (S3)
+    console.error("S3 error:", err.name, err.$metadata.httpStatusCode);
+    const denied = [401, 403].includes(err.$metadata.httpStatusCode) || ["AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch"].includes(err.name);
+    if (err.name === "NoSuchKey") return res.status(404).json({ detail: "This file is unavailable right now" });
+    return res.status(502).json({ detail: denied ? "File storage rejected the request (check the AWS key permissions)" : "File storage is unavailable, please retry" });
+  }
   console.error(err);
   res.status(500).json({ detail: "Internal server error" });
 }

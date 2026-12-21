@@ -58,6 +58,9 @@ def test_completing_quiz_increases_progress(student_client):
     after = c.get("/student/home").json()["overall"]
     assert after >= before, f"progress should not decrease after an attempt: before={before} after={after}"
 
-    # The resource itself is now marked completed (player's own criterion for 'progress increases')
-    pm = c.get(f"/student/courses/{course['id']}/learn").json()["progress"]
-    assert pm.get(quiz_res["id"], {}).get("completed") is True
+    # The resource itself is now marked completed (player's own criterion for 'progress increases').
+    # /learn now returns a 'tree' (keyed by id: resources/topics/chapters/subjects/course) instead
+    # of a flat 'progress' map -- look up the resource's entry in tree['resources'] by id.
+    tree = c.get(f"/student/courses/{course['id']}/learn").json()["tree"]
+    assert quiz_res["id"] in tree["resources"], f"resource {quiz_res['id']} not found in /learn tree"
+    assert tree["resources"][quiz_res["id"]]["completed"] is True

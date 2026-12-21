@@ -23,6 +23,13 @@ function TopicRow({ t, onPreview, depth = 0 }) {
   );
 }
 
+function PreviewVideo({ res }) {
+  const { data, isLoading, error } = useGetQuery(`/public/resources/${res.id}/preview-video`);
+  if (isLoading) return <Loading />;
+  if (error) return <p className="text-sm text-grey" data-testid="preview-video-error">This preview is unavailable right now.</p>;
+  return data.url ? <video src={data.url} controls controlsList="nodownload" className="w-full rounded-lg bg-black aspect-video" data-testid="preview-video" /> : <iframe src={data.embedUrl} className="w-full aspect-video rounded-lg" allowFullScreen title="preview" />;
+}
+
 export default function CourseDetail({ params }) {
   const { slug } = use(params);
   const { data: c, isLoading, error } = useGetQuery(`/public/courses/${slug}`);
@@ -84,6 +91,7 @@ export default function CourseDetail({ params }) {
           <div className="border border-gray-200 rounded-xl divide-y divide-gray-100" data-testid="course-curriculum">
             {c.chapters.map((ch, i) => (
               <div key={ch.id}>
+                {c.subjects?.length > 1 && (i === 0 || c.chapters[i - 1].subjectId !== ch.subjectId) && <p className="px-5 pt-4 pb-1 text-xs font-bold uppercase tracking-wide text-brand-ink" data-testid="course-subject-heading">{c.subjects.find((s) => s.id === ch.subjectId)?.name}</p>}
                 <button className="w-full flex items-center justify-between px-5 py-4 text-left" onClick={() => setOpenCh(openCh === i ? -1 : i)} data-testid={`chapter-toggle-${i}`}>
                   <span><span className="text-xs text-grey">Chapter {i + 1}</span><span className="block font-semibold">{ch.title}</span></span>
                   <ChevronDown className={`w-4 h-4 transition-transform ${openCh === i ? "rotate-180" : ""}`} />
@@ -96,7 +104,7 @@ export default function CourseDetail({ params }) {
         {c.educatorName && <div><h2 className="text-xl font-bold mb-4">Educator</h2><div className="border border-gray-200 rounded-xl p-5"><p className="font-semibold">{c.educatorName}</p><p className="text-sm text-grey mt-1">{c.educatorBio || "Subject expert at Apna E-School"}</p></div></div>}
       </div>
       <Modal open={!!preview} onClose={() => setPreview(null)} title={`Free preview · ${preview?.title || ""}`} wide testid="preview-modal">
-        {pv?.url ? <video src={pv.url} controls className="w-full rounded-lg bg-black aspect-video" data-testid="preview-video" /> : pv?.embedUrl ? <iframe src={pv.embedUrl} className="w-full aspect-video rounded-lg" allowFullScreen title="preview" /> : <p className="text-sm text-grey">This preview has notes only.</p>}
+        {pv ? <PreviewVideo res={pv} /> : <p className="text-sm text-grey">This preview has notes only.</p>}
       </Modal>
       {checkout && <CheckoutModal course={c} open={checkout} onClose={() => setCheckout(false)} />}
       <Footer />

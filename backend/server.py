@@ -13,8 +13,12 @@ import subprocess
 from contextlib import asynccontextmanager
 
 import httpx
+from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
+
+# Platform secrets (e.g. AWS S3 keys) may be written to backend/.env; Express inherits this environment.
+load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 
 API_DIR = "/app/api"
 EXPRESS = "http://127.0.0.1:8002"
@@ -37,10 +41,32 @@ def ensure_services() -> None:
         )
 
 
+def _watchdog() -> None:
+    # Pod restarts can race package setup at boot; keep re-checking so Postgres/Express always come back.
+    import time
+    while True:
+        try:
+            ensure_services()
+        except Exception as exc:  # noqa: BLE001 - keep the watchdog alive
+            print(f"ensure_services failed: {exc}", flush=True)
+        time.sleep(15)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    ensure_services()
-    app.state.client = httpx.AsyncClient(base_url=EXPRESS, timeout=60)
+    import threading
+    threading.Thread(target=_watchdog, daemon=True).start()
+    # Never store cookies in the shared proxy client: each request must carry only its own browser cookies.
+    from http.cookiejar import CookieJar
+
+    class _NoCookieJar(CookieJar):
+        def extract_cookies(self, response, request):  # never remember Set-Cookie from Express
+            return None
+
+        def add_cookie_header(self, request):  # never attach remembered cookies
+            return None
+
+    app.state.client = httpx.AsyncClient(base_url=EXPRESS, timeout=60, cookies=httpx.Cookies(_NoCookieJar()))
     yield
     await app.state.client.aclose()
 
@@ -56,7 +82,13 @@ async def proxy(path: str, request: Request):
     body = await request.body()
     for attempt in range(20):
         try:
-            r = await app.state.client.request(request.method, f"/api/{path}", params=request.query_params, content=body, headers=headers)
+            req = app.state.client.build_request(request.method, f"/api/{path}", params=request.query_params, content=body, headers=headers)
+            # Forward exactly the browser's own cookies, never anything the shared client remembered.
+            req.headers.pop("cookie", None)
+            if request.headers.get("cookie"):
+                req.headers["cookie"] = request.headers["cookie"]
+            r = await app.state.client.send(req)
+            app.state.client.cookies.clear()
             break
         except httpx.ConnectError:
             if attempt == 0:

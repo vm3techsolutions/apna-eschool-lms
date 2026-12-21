@@ -5,7 +5,8 @@ const prisma = require("../lib/prisma");
 const { ah, validate, HttpError, paginate, maskEmail, maskMobile } = require("../lib/http");
 const { authenticate, requirePerm, ADMIN_ROLES, RISKY_PAIRS, hashPassword } = require("../lib/auth");
 const { audit, sanitizeEmbed, contrastWithWhite, expiryFor, notify } = require("../lib/services");
-const { courseInclude, outline } = require("./public");
+const cur = require("../lib/curriculum");
+const { studentProgress } = require("../lib/progress");
 
 const r = express.Router();
 r.use(authenticate);
@@ -248,132 +249,138 @@ r.get("/master", requirePerm("dashboard"), ah(async (req, res) => {
   res.json(await prisma.masterData.findMany({ where: req.query.type ? { type: String(req.query.type) } : {}, orderBy: [{ type: "asc" }, { sortOrder: "asc" }] }));
 }));
 r.post("/master", requirePerm("master"), ah(async (req, res) => {
-  const body = validate(z.object({ type: z.enum(["BOARD", "SUBJECT", "EXAM", "LANGUAGE", "STATE", "STREAM"]), name: z.string().min(1).max(80) }), req.body);
+  const body = validate(z.object({ type: z.enum(["BOARD", "MEDIUM", "CLASS", "SUBJECT", "EXAM", "LANGUAGE", "STREAM", "STATE"]), name: z.string().trim().min(1).max(80), grade: z.number().int().min(0).max(20).optional().nullable() }), req.body);
+  if (body.type === "CLASS" && body.grade == null) throw new HttpError(422, "grade: enter the class number (e.g. 10)");
+  if (body.type !== "CLASS") delete body.grade;
+  if (await prisma.masterData.findUnique({ where: { type_name: { type: body.type, name: body.name } } })) throw new HttpError(409, `${body.name} already exists`);
   const count = await prisma.masterData.count({ where: { type: body.type } });
-  const m = await prisma.masterData.create({ data: { ...body, sortOrder: count } });
+  const m = await prisma.masterData.create({ data: { ...body, sortOrder: body.type === "CLASS" ? body.grade : count } });
   await audit(req, "master.create", "master", m.id, null, body);
   res.status(201).json(m);
 }));
 r.patch("/master/:id", requirePerm("master"), ah(async (req, res) => {
-  const body = validate(z.object({ name: z.string().min(1).optional(), active: z.boolean().optional(), sortOrder: z.number().int().optional() }), req.body);
+  const body = validate(z.object({ name: z.string().trim().min(1).optional(), active: z.boolean().optional(), sortOrder: z.number().int().optional() }), req.body);
   const m = await prisma.masterData.update({ where: { id: req.params.id }, data: body });
   await audit(req, "master.update", "master", m.id, null, body);
   res.json(m);
 }));
+// Board -> Medium -> Class combinations
+r.get("/curriculum-map", requirePerm("dashboard"), ah(async (_req, res) => res.json(await cur.curriculumOptions({ activeOnly: false }))));
+r.put("/curriculum-map", requirePerm("master"), ah(async (req, res) => {
+  const b = validate(z.object({ boardId: z.string(), mediumId: z.string(), classIds: z.array(z.string()).max(50) }), req.body);
+  const md = await prisma.masterData.findMany({ where: { id: { in: [b.boardId, b.mediumId, ...b.classIds] } } });
+  const t = (id) => md.find((m) => m.id === id)?.type;
+  if (t(b.boardId) !== "BOARD" || t(b.mediumId) !== "MEDIUM" || b.classIds.some((c) => t(c) !== "CLASS")) throw new HttpError(422, "Invalid board, medium or class");
+  await prisma.$transaction([
+    prisma.curriculumMap.deleteMany({ where: { boardId: b.boardId, mediumId: b.mediumId, classId: { notIn: b.classIds } } }),
+    prisma.curriculumMap.createMany({ data: b.classIds.map((classId) => ({ boardId: b.boardId, mediumId: b.mediumId, classId })), skipDuplicates: true }),
+  ]);
+  await audit(req, "master.curriculum_map", "master", b.boardId, null, b);
+  res.json({ ok: true });
+}));
 
 // ---------- Courses ----------
-const courseSchema = z.object({
-  title: z.string().min(3).max(150),
-  description: z.string().min(10),
-  board: z.string().min(1),
-  classes: z.array(z.number().int().min(1).max(12)).min(1, "Select at least one class"),
-  subject: z.string().min(1),
-  thumbnail: z.string().optional().nullable(),
-  educatorName: z.string().optional().nullable(),
-  educatorBio: z.string().optional().nullable(),
-  listPrice: z.number().int().min(0),
-  offerPrice: z.number().int().min(0),
-  isFree: z.boolean().default(false),
-  gstMode: z.enum(["INCLUDED", "EXTRA"]).default("INCLUDED"),
-  validityDays: z.number().int().positive().optional().nullable(),
-  validUntil: z.string().optional().nullable(),
-  visibility: z.enum(["GLOBAL", "SCHOOL"]).default("GLOBAL"),
-});
+// Admins edit a draft document; students only ever see the live rows. "Update" applies the draft in a transaction.
 const slugify = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+const listSelect = { id: true, title: true, code: true, slug: true, board: true, medium: true, classes: true, subject: true, thumbnail: true, listPrice: true, offerPrice: true, isFree: true, visibility: true, status: true, draftUpdatedAt: true, updatedAt: true };
 
 r.get("/courses", requirePerm("courses"), ah(async (req, res) => {
   const where = {};
   if (req.query.status) where.status = req.query.status;
   if (req.query.q) where.title = { contains: String(req.query.q), mode: "insensitive" };
-  res.json(await prisma.course.findMany({ where, orderBy: { updatedAt: "desc" }, include: { _count: { select: { enrollments: true, chapters: true } } } }));
+  const rows = await prisma.course.findMany({ where, orderBy: { updatedAt: "desc" }, select: { ...listSelect, _count: { select: { enrollments: true, chapters: { where: cur.LIVE }, subjects: { where: cur.LIVE } } } } });
+  res.json(rows.map((c) => ({ ...c, hasPendingUpdates: !!c.draftUpdatedAt })));
 }));
 r.get("/courses/options", requirePerm("schools"), ah(async (_req, res) => {
   res.json(await prisma.course.findMany({ where: { status: "PUBLISHED" }, select: { id: true, title: true, code: true, visibility: true } }));
 }));
+r.get("/curriculum/options", requirePerm("courses"), ah(async (_req, res) => res.json(await cur.curriculumOptions())));
+
 r.post("/courses", requirePerm("courses"), ah(async (req, res) => {
-  const b = validate(courseSchema, req.body);
-  if (!b.isFree && b.offerPrice > b.listPrice) throw new HttpError(422, "offerPrice: cannot exceed list price");
-  let slug = slugify(b.title);
+  const doc = cur.parseDoc({ details: req.body?.details, subjects: (req.body?.subjects || []).map((s) => ({ name: s.name, chapters: [] })) });
+  const errors = await cur.validateForApply(doc);
+  if (errors.length) throw new HttpError(422, errors[0], errors.map((m) => ({ item: m, ok: false })));
+  let slug = slugify(doc.details.title);
   if (await prisma.course.findUnique({ where: { slug } })) slug = `${slug}-${crypto.randomInt(100, 999)}`;
-  const c = await prisma.course.create({ data: { ...b, validUntil: b.validUntil ? new Date(b.validUntil) : null, slug, code: `C${crypto.randomInt(10000, 99999)}`, status: "DRAFT" } });
+  const c = await prisma.course.create({ data: { slug, code: `C${crypto.randomInt(10000, 99999)}`, title: doc.details.title, description: doc.details.description, board: doc.details.board, classes: doc.details.classes, subject: doc.subjects[0].name, status: "DRAFT" } });
+  await cur.applyDoc(c.id, doc, "DRAFT");
   await audit(req, "course.create", "course", c.id, null, { title: c.title });
-  res.status(201).json(c);
+  res.status(201).json({ id: c.id });
 }));
-r.get("/courses/:id", requirePerm("courses"), ah(async (req, res) => {
-  const c = await prisma.course.findUnique({ where: { id: req.params.id }, include: { ...courseInclude, enrollments: { include: { student: { select: { name: true, email: true } } } } } });
+
+async function loadCourse(id) {
+  const c = await prisma.course.findUnique({ where: { id }, include: cur.courseInclude });
   if (!c) throw new HttpError(404, "Course not found");
-  const out = outline(c, { withContent: true, unlocked: true });
-  out.enrollments = c.enrollments.map((e) => ({ ...e, student: { name: e.student.name, email: maskEmail(e.student.email) } }));
-  res.json(out);
+  return c;
+}
+r.get("/courses/:id", requirePerm("courses"), ah(async (req, res) => {
+  const c = await loadCourse(req.params.id);
+  const enrollments = await prisma.enrollment.findMany({ where: { courseId: c.id }, include: { student: { select: { name: true, email: true } } }, orderBy: { startAt: "desc" } });
+  const prog = await studentProgress(enrollments.map((e) => e.studentId), c.id);
+  res.json({
+    id: c.id, code: c.code, slug: c.slug, status: c.status, updatedAt: c.updatedAt,
+    live: cur.docFromCourse(c), draft: c.draft, draftVersion: c.draftVersion, draftUpdatedAt: c.draftUpdatedAt, draftUpdatedBy: c.draftUpdatedBy,
+    checklist: cur.publishChecklist(cur.docFromCourse(c)),
+    enrollments: enrollments.map((e) => ({ ...e, student: { name: e.student.name, email: maskEmail(e.student.email) }, progress: prog[e.studentId]?.perCourse[c.id] || { pct: 0, done: 0, total: 0, status: "NOT_STARTED" } })),
+  });
 }));
-r.patch("/courses/:id", requirePerm("courses"), ah(async (req, res) => {
-  const b = validate(courseSchema.partial(), req.body);
-  const before = await prisma.course.findUnique({ where: { id: req.params.id } });
-  const c = await prisma.course.update({ where: { id: req.params.id }, data: { ...b, validUntil: b.validUntil ? new Date(b.validUntil) : undefined } });
-  if (b.listPrice !== undefined || b.offerPrice !== undefined) await audit(req, "course.price_change", "course", c.id, { list: before.listPrice, offer: before.offerPrice }, { list: c.listPrice, offer: c.offerPrice });
-  res.json(c);
+
+// Save pending updates (optimistic lock on draftVersion so two admins can't silently overwrite each other)
+r.put("/courses/:id/draft", requirePerm("courses"), ah(async (req, res) => {
+  const baseVersion = Number(req.body?.baseVersion);
+  const doc = cur.parseDoc(req.body?.doc);
+  const now = new Date();
+  const u = await prisma.course.updateMany({ where: { id: req.params.id, draftVersion: baseVersion }, data: { draft: doc, draftVersion: { increment: 1 }, draftUpdatedAt: now, draftUpdatedBy: req.user.name } });
+  if (!u.count) throw new HttpError(409, "This course was changed by someone else. Reload to see the latest version.");
+  await audit(req, "course.draft_saved", "course", req.params.id);
+  res.json({ draftVersion: baseVersion + 1, draftUpdatedAt: now });
+}));
+r.delete("/courses/:id/draft", requirePerm("courses"), ah(async (req, res) => {
+  const baseVersion = Number(req.query.baseVersion);
+  const u = await prisma.course.updateMany({ where: { id: req.params.id, draftVersion: baseVersion }, data: { draft: null, draftVersion: { increment: 1 }, draftUpdatedAt: null, draftUpdatedBy: null } });
+  if (!u.count) throw new HttpError(409, "This course was changed by someone else. Reload to see the latest version.");
+  await audit(req, "course.draft_discarded", "course", req.params.id);
+  res.json({ draftVersion: baseVersion + 1 });
+}));
+// Explicit "Update": the only path that changes what students see.
+r.post("/courses/:id/apply", requirePerm("courses"), ah(async (req, res) => {
+  const baseVersion = Number(req.body?.baseVersion);
+  const c = await loadCourse(req.params.id);
+  if (c.draftVersion !== baseVersion) throw new HttpError(409, "This course was changed by someone else. Reload to see the latest version.");
+  if (!c.draft) throw new HttpError(422, "There are no pending updates to apply");
+  const doc = cur.parseDoc(c.draft);
+  const before = { title: c.title, list: c.listPrice, offer: c.offerPrice, isFree: c.isFree };
+  const u = await cur.applyDoc(c.id, doc, c.status);
+  await audit(req, "course.update_applied", "course", c.id, before, { title: u.title, list: u.listPrice, offer: u.offerPrice, isFree: u.isFree });
+  if (before.list !== u.listPrice || before.offer !== u.offerPrice) await audit(req, "course.price_change", "course", c.id, { list: before.list, offer: before.offer }, { list: u.listPrice, offer: u.offerPrice });
+  res.json({ ok: true, draftVersion: u.draftVersion });
+}));
+
+// Student-facing preview of the live course or the pending draft (admin only; nothing is tracked).
+r.get("/courses/:id/preview", requirePerm("courses"), ah(async (req, res) => {
+  const c = await loadCourse(req.params.id);
+  const useDraft = req.query.source === "draft" && c.draft;
+  const doc = useDraft ? cur.parseDoc(c.draft) : cur.docFromCourse(c);
+  const d = doc.details;
+  const mapRes = (x, i) => ({ id: x.id || `new-${i}-${x.title}`, type: x.type, title: x.title, durationSec: x.durationSec, source: x.source, downloadable: x.downloadable, assetId: x.assetId || null, url: x.assetId ? null : x.url, embedUrl: x.type === "VIDEO" && x.source === "EMBED" ? sanitizeEmbed(x.embedUrl) : null, quiz: cur.stripAnswers(x.quiz) });
+  let n = 0;
+  const mapTopic = (t) => ({ id: t.id || `t${n++}`, title: t.title, isFreePreview: t.isFreePreview, locked: false, resources: t.resources.map(mapRes), subtopics: t.subtopics.map(mapTopic) });
+  const subjects = doc.subjects.map((s, si) => ({ id: s.id || `s${si}`, name: s.name, chapters: s.chapters.map((ch, ci) => ({ id: ch.id || `c${si}-${ci}`, title: ch.title, objectives: ch.objectives, topics: ch.topics.map(mapTopic) })) }));
+  res.json({ source: useDraft ? "draft" : "live", course: { id: c.id, slug: c.slug, code: c.code, status: c.status, ...d, thumbnail: d.thumbnailAssetId ? cur.thumbUrl(d.thumbnailAssetId) : d.thumbnail, subject: doc.subjects[0]?.name, subjects, chapters: subjects.flatMap((s) => s.chapters) } });
 }));
 
 r.post("/courses/:id/status", requirePerm("courses"), ah(async (req, res) => {
   const { status } = validate(z.object({ status: z.enum(["DRAFT", "IN_REVIEW", "PUBLISHED", "UNPUBLISHED", "ARCHIVED"]) }), req.body);
-  const c = await prisma.course.findUnique({ where: { id: req.params.id }, include: courseInclude });
+  const c = await loadCourse(req.params.id);
   if (status === "PUBLISHED") {
-    const topics = c.chapters.flatMap((ch) => ch.topics);
-    const resources = topics.flatMap((t) => t.resources);
-    const checklist = [
-      // { item: "Thumbnail", ok: !!c.thumbnail },
-      { item: "Price set (or free)", ok: c.isFree || c.offerPrice > 0 || c.listPrice > 0 },
-      { item: "At least one lesson", ok: resources.length > 0 },
-      { item: "At least one free preview", ok: topics.some((t) => t.isFreePreview) },
-      { item: "All videos processed", ok: resources.every((x) => x.processing === "READY") },
-    ];
+    const checklist = cur.publishChecklist(cur.docFromCourse(c));
     const failed = checklist.filter((x) => !x.ok);
     if (failed.length) throw new HttpError(422, `Publish checklist failed: ${failed.map((f) => f.item).join(", ")}`, checklist);
   }
-  const u = await prisma.course.update({ where: { id: c.id }, data: { status } });
+  const u = await prisma.course.update({ where: { id: c.id }, data: { status }, select: { id: true, status: true } });
   await audit(req, `course.status.${status.toLowerCase()}`, "course", c.id, { status: c.status }, { status });
   res.json(u);
 }));
-
-// Curriculum builder: chapters, topics/subtopics, resources
-r.post("/courses/:id/chapters", requirePerm("courses"), ah(async (req, res) => {
-  const b = validate(z.object({ title: z.string().min(2), objectives: z.string().optional() }), req.body);
-  const order = await prisma.chapter.count({ where: { courseId: req.params.id } });
-  res.status(201).json(await prisma.chapter.create({ data: { ...b, courseId: req.params.id, order } }));
-}));
-r.post("/chapters/:id/topics", requirePerm("courses"), ah(async (req, res) => {
-  const b = validate(z.object({ title: z.string().min(2), parentId: z.string().optional().nullable(), isFreePreview: z.boolean().default(false) }), req.body);
-  const order = await prisma.topic.count({ where: { chapterId: req.params.id, parentId: b.parentId || null } });
-  res.status(201).json(await prisma.topic.create({ data: { ...b, parentId: b.parentId || null, chapterId: req.params.id, order } }));
-}));
-r.patch("/topics/:id", requirePerm("courses"), ah(async (req, res) => {
-  const b = validate(z.object({ title: z.string().min(2).optional(), isFreePreview: z.boolean().optional(), order: z.number().int().optional() }), req.body);
-  res.json(await prisma.topic.update({ where: { id: req.params.id }, data: b }));
-}));
-r.patch("/chapters/:id", requirePerm("courses"), ah(async (req, res) => {
-  const b = validate(z.object({ title: z.string().min(2).optional(), order: z.number().int().optional() }), req.body);
-  res.json(await prisma.chapter.update({ where: { id: req.params.id }, data: b }));
-}));
-r.delete("/chapters/:id", requirePerm("courses"), ah(async (req, res) => { await prisma.chapter.delete({ where: { id: req.params.id } }); res.json({ ok: true }); }));
-r.delete("/topics/:id", requirePerm("courses"), ah(async (req, res) => { await prisma.topic.delete({ where: { id: req.params.id } }); res.json({ ok: true }); }));
-r.post("/topics/:id/resources", requirePerm("courses"), ah(async (req, res) => {
-  const b = validate(z.object({
-    type: z.enum(["VIDEO", "PDF", "QUIZ", "PRACTICE"]), title: z.string().min(2), source: z.enum(["UPLOAD", "EMBED"]).default("UPLOAD"),
-    url: z.string().optional().nullable(), embed: z.string().optional().nullable(), durationSec: z.number().int().positive().optional().nullable(),
-    downloadable: z.boolean().default(false), quiz: z.any().optional(),
-  }), req.body);
-  let embedUrl = null;
-  if (b.type === "VIDEO" && b.source === "EMBED") {
-    embedUrl = sanitizeEmbed(b.embed);
-    if (!embedUrl) throw new HttpError(422, "embed: only YouTube or Vimeo links/iframes from approved hosts are accepted");
-  }
-  if ((b.type === "VIDEO" && b.source === "UPLOAD") || b.type === "PDF") { if (!b.url) throw new HttpError(422, "url: file is required"); }
-  if ((b.type === "QUIZ" || b.type === "PRACTICE") && !(b.quiz?.questions?.length)) throw new HttpError(422, "quiz: add at least one question");
-  const order = await prisma.resource.count({ where: { topicId: req.params.id } });
-  const resource = await prisma.resource.create({ data: { topicId: req.params.id, type: b.type, title: b.title, source: b.source, url: b.url || null, embedUrl, durationSec: b.durationSec || null, downloadable: b.downloadable, quiz: b.quiz || undefined, order } });
-  res.status(201).json(resource);
-}));
-r.delete("/resources/:id", requirePerm("courses"), ah(async (req, res) => { await prisma.resource.delete({ where: { id: req.params.id } }); res.json({ ok: true }); }));
 
 // Enrolment admin: grant / extend / remove — reason mandatory, audited
 r.post("/courses/:id/enrollments", requirePerm("courses"), ah(async (req, res) => {

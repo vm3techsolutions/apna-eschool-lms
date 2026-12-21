@@ -49,6 +49,7 @@ app.use("/api/admin", require("./routes/admin").router);
 app.use("/api/principal", require("./routes/principal").router);
 app.use("/api/teacher", require("./routes/teacher").router);
 app.use("/api/student", require("./routes/student").router);
+app.use("/api/media", require("./routes/media").router);
 
 // Uploads (logos, signatures, thumbnails, PDFs). S3 when configured, local disk otherwise.
 const IMG = ["image/png", "image/jpeg", "image/svg+xml", "image/webp"];
