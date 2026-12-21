@@ -1,3 +1,5 @@
 .pgdata
 node_modules
 uploads
+api/.env
+.env
