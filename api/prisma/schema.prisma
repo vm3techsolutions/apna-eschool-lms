@@ -549,3 +549,18 @@ model AuditLog {
 
   @@index([createdAt])
 }
+
+// Every transactional email attempt (no secrets / codes / links stored). eventKey de-duplicates one-off emails like receipts.
+model EmailLog {
+  id        String   @id @default(uuid())
+  template  String   // ADMIN_OTP | PASSWORD_RESET | INVITE | PAYMENT_RECEIPT | TEST
+  to        String
+  subject   String
+  status    String   // SENT | FAILED | SKIPPED
+  error     String?
+  messageId String?
+  eventKey  String?  @unique
+  createdAt DateTime @default(now())
+
+  @@index([template, createdAt])
+}

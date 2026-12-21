@@ -19,6 +19,17 @@
 - **Progress:** `POST /api/student/progress` takes `{resourceId, positionSec, durationSec, segments:[[from,to]], ended, clientTs}`. The server merges segments into unique `watchedRanges` inside a row-locked transaction, so duplicates and retries are harmless and re-watching or seeking can't complete a video. A video completes when watched ≥ `Course.completionThreshold`% (admin sets 50–100, default 90). Stale positions (older `clientTs`) are ignored. Rows store student, course, subject, chapter, topic, resource, watched/total seconds, %, position and timestamps. The client queues segments in localStorage and flushes every 10s, on pause, on end, on lesson change, on page hide (sendBeacon) and on reconnect. YouTube and Vimeo are tracked through their player APIs.
 - **Aggregation:** `lib/progress.js courseTree/studentProgress`. Resource pct is 100 if completed, otherwise the watched % (videos); course, subject, chapter and topic pct is the mean over live resources. Status is Not started, In progress or Completed. Students, teachers, principals and admins (course → Enrolments tab) all use this same code.
 
+## Email (Nodemailer over SMTP)
+- `api/src/lib/mailer.js` sets up one pooled transporter from EMAIL_USER, EMAIL_PASSWORD, EMAIL_HOST, EMAIL_PORT (465 uses TLS from the start, anything else uses STARTTLS) and EMAIL_FROM_NAME (default "Apna E-School"). The From address is EMAIL_USER.
+- Emails are sent with HTML and plain-text versions. Every attempt is logged in `EmailLog` (template, recipient, status, error), never codes or links. Receipts use `eventKey receipt:<orderId>` so each is sent at most once, whether the payment is confirmed by checkout or by the webhook.
+- **Sent emails:**
+  - Admin one-time sign-in code: on `/auth/admin/login`.
+  - Password reset link: on `/auth/forgot-password`. The response is the same whether or not the account exists.
+  - Activation/invite links: Principal (school create, resend, change), Admin user, Teacher, and Student (single or bulk).
+  - Payment receipt: after a verified payment.
+- **When email can't be sent:** the code or link shows on screen only when DEV_EXPOSE_OTP=true (preview). In production, admin sign-in returns 503 "couldn't send your code", and the forgot-password response stays generic. Admin invite screens still show the link and whether the email was sent.
+- **Admin endpoints:** `GET /api/admin/email/status` (SMTP configured, recent deliveries) and `POST /api/admin/email/test` (checks the SMTP connection and sends a test email to the signed-in admin).
+
 ## Resolved decisions
 - D-02: Teachers see nothing payment-based. D-03/D-04: assigning a course to a class only makes it available; students still buy it. Payments: Razorpay is SIMULATED.
 - Video completion threshold: set by the admin per course. PDF download: set by the admin per PDF (viewing is always allowed with access). Existing courses were migrated to one subject named after their old subject.

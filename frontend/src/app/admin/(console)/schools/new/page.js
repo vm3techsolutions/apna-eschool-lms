@@ -2,7 +2,7 @@
 // Add School form (SRS 6.5): school info, Principal, branding, web address, options.
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { PageHeader, Card, Field, Input, Select, Textarea, Toggle, Button, Badge, Modal, useToast } from "@/components/ui";
+import { PageHeader, Card, Field, Input, Select, Textarea, Toggle, Button, Badge, Modal, useToast, EmailNotice } from "@/components/ui";
 import { useGetQuery, useMutateMutation } from "@/store";
 import { api } from "@/lib/api";
 import UploadButton from "@/components/UploadButton";
@@ -100,7 +100,7 @@ export default function NewSchool() {
         <Button variant="brand" size="lg" onClick={submit} loading={isLoading} data-testid="add-school-submit">Create school & invite Principal</Button>
       </div>
       <Modal open={!!done} onClose={() => router.push(`/admin/schools/${done.school.id}`)} title="School created" testid="school-created-modal" footer={<Button variant="brand" onClick={() => router.push(`/admin/schools/${done.school.id}`)} data-testid="school-created-open">Open school</Button>}>
-        {done && <div className="text-sm space-y-2"><p>School code: <b data-testid="created-school-code">{done.school.code}</b></p>{done.warnings.map((w) => <Badge key={w} tone="pending">{w}</Badge>)}<p>Email/SMS delivery isn't connected yet. Share this Principal invitation link (valid 7 days):</p><p className="text-xs bg-panel rounded-lg p-3 break-all" data-testid="principal-invite-link">{window.location.origin}{done.inviteLink}</p></div>}
+        {done && <div className="text-sm space-y-2"><p>School code: <b data-testid="created-school-code">{done.school.code}</b></p>{done.warnings.map((w) => <Badge key={w} tone="pending">{w}</Badge>)}<EmailNotice data={done} days="7 days" /><p className="text-xs bg-panel rounded-lg p-3 break-all" data-testid="principal-invite-link">{window.location.origin}{done.inviteLink}</p></div>}
       </Modal>
     </>
   );

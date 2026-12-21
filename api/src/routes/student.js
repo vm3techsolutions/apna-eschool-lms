@@ -259,8 +259,8 @@ r.post("/payments/verify", ah(async (req, res) => {
     await prisma.order.update({ where: { id: order.id }, data: { status: "FAILED", timeline: [...order.timeline, { at: new Date().toISOString(), status: "FAILED", note: "Signature verification failed" }] } });
     throw new HttpError(400, "Payment verification failed");
   }
-  const r2 = await pay.markOrderPaid(b.razorpay_order_id, b.razorpay_payment_id, b.method || "online", "checkout signature");
-  res.json({ ok: true, orderId: r2.order.id, invoiceNo: r2.order.invoiceNo, alreadyProcessed: r2.alreadyProcessed });
+  const r2 = await pay.markOrderPaid(b.razorpay_order_id, b.razorpay_payment_id, b.method || "online", "checkout signature", { origin: req.headers.origin });
+  res.json({ ok: true, orderId: r2.order.id, invoiceNo: r2.order.invoiceNo, alreadyProcessed: r2.alreadyProcessed, receiptEmailed: !!r2.receiptEmailed });
 }));
 
 r.get("/orders", ah(async (req, res) => {
