@@ -4,6 +4,16 @@ const fs = require("fs");
 const path = require("path");
 const prisma = require("./prisma");
 
+let s3Client;
+const s3Configured = () => Boolean(process.env.AWS_S3_BUCKET && process.env.AWS_ACCESS_KEY_ID);
+function getS3Client() {
+  if (!s3Client) {
+    const { S3Client } = require("@aws-sdk/client-s3");
+    s3Client = new S3Client({ region: process.env.AWS_REGION });
+  }
+  return s3Client;
+}
+
 async function audit(req, action, entity, entityId, before, after) {
   await prisma.auditLog.create({
     data: {
@@ -72,16 +82,23 @@ const UPLOAD_DIR = path.join(__dirname, "..", "..", "uploads");
 async function storeFile(file) {
   const ext = path.extname(file.originalname || "").toLowerCase().replace(/[^.\w]/g, "");
   const key = `uploads/${new Date().toISOString().slice(0, 10)}/${crypto.randomUUID()}${ext}`;
-  if (process.env.AWS_S3_BUCKET && process.env.AWS_ACCESS_KEY_ID) {
-    const { S3Client, PutObjectCommand } = require("@aws-sdk/client-s3");
-    const s3 = new S3Client({ region: process.env.AWS_REGION });
-    await s3.send(new PutObjectCommand({ Bucket: process.env.AWS_S3_BUCKET, Key: key, Body: file.buffer, ContentType: file.mimetype }));
+  if (s3Configured()) {
+    const { PutObjectCommand } = require("@aws-sdk/client-s3");
+    await getS3Client().send(new PutObjectCommand({ Bucket: process.env.AWS_S3_BUCKET, Key: key, Body: file.buffer, ContentType: file.mimetype }));
     return { key, url: `/api/files/${key}`, storage: "s3" };
   }
   const dest = path.join(UPLOAD_DIR, key.replace(/^uploads\//, ""));
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.writeFileSync(dest, file.buffer);
   return { key, url: `/api/files/${key}`, storage: "local" };
+}
+
+async function streamStoredFile(key, res) {
+  const { GetObjectCommand } = require("@aws-sdk/client-s3");
+  const object = await getS3Client().send(new GetObjectCommand({ Bucket: process.env.AWS_S3_BUCKET, Key: key }));
+  res.setHeader("Content-Type", object.ContentType || "application/octet-stream");
+  if (object.ContentLength) res.setHeader("Content-Length", object.ContentLength);
+  object.Body.pipe(res);
 }
 
 function cleanSvg(buf) {
@@ -107,5 +124,5 @@ function contrastWithWhite(hex) {
 
 module.exports = {
   audit, notify, activeEnrollment, expiryFor, assignedCourseIds, sanitizeEmbed, ALLOWED_HOSTS,
-  storeFile, cleanSvg, contrastWithWhite, UPLOAD_DIR,
+  storeFile, streamStoredFile, s3Configured, cleanSvg, contrastWithWhite, UPLOAD_DIR,
 };

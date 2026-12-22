@@ -8,7 +8,7 @@ const path = require("path");
 const prisma = require("./lib/prisma");
 const { ah, HttpError, errorHandler } = require("./lib/http");
 const { authenticate, requireRole } = require("./lib/auth");
-const { storeFile, cleanSvg, UPLOAD_DIR } = require("./lib/services");
+const { storeFile, streamStoredFile, s3Configured, cleanSvg, UPLOAD_DIR } = require("./lib/services");
 const pay = require("./lib/payments");
 
 const app = express();
@@ -65,12 +65,18 @@ app.post("/api/uploads", authenticate, requireRole("ADMIN", "PRINCIPAL"), upload
   if (req.file.mimetype === "image/svg+xml") req.file.buffer = cleanSvg(req.file.buffer);
   res.status(201).json(await storeFile(req.file));
 }));
-app.get("/api/files/uploads/*", (req, res, next) => {
-  const rel = req.params[0];
-  const p = path.normalize(path.join(UPLOAD_DIR, rel));
-  if (!p.startsWith(UPLOAD_DIR) || !fs.existsSync(p)) return next(new HttpError(404, "File not found"));
+app.get("/api/files/uploads/*", ah(async (req, res) => {
+  const segments = String(req.params[0] || "").split(/[\\/]+/);
+  if (!segments.length || segments.some((part) => !part || part === "." || part === "..")) throw new HttpError(404, "File not found");
+  if (s3Configured()) {
+    await streamStoredFile(`uploads/${segments.join("/")}`, res);
+    return;
+  }
+  const root = path.resolve(UPLOAD_DIR);
+  const p = path.resolve(root, ...segments);
+  if (!p.startsWith(`${root}${path.sep}`) || !fs.existsSync(p)) throw new HttpError(404, "File not found");
   res.sendFile(p);
-});
+}));
 
 app.use("/api", (_req, _res, next) => next(new HttpError(404, "Not found")));
 app.use(errorHandler);
