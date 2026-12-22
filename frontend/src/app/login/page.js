@@ -46,13 +46,13 @@ function LoginInner() {
         </div>
         <Button type="submit" className="w-full" size="lg" loading={busy} data-testid="login-submit-button">Sign in</Button>
       </form>
-      <div className="mt-8 rounded-xl border border-dashed border-gray-300 p-4" data-testid="demo-accounts">
+      {/* <div className="mt-8 rounded-xl border border-dashed border-gray-300 p-4" data-testid="demo-accounts">
         <p className="text-xs font-semibold text-grey uppercase tracking-wide">Demo accounts · password Demo@1234</p>
         <div className="flex flex-wrap gap-2 mt-3">
           {DEMO.map(([l, id]) => <button key={id} type="button" onClick={() => setF({ identifier: id, password: "Demo@1234" })} data-testid={`demo-${l.toLowerCase()}`} className="text-xs px-3 py-1.5 rounded-full border border-gray-200 hover:border-brand hover:text-brand-ink">{l}</button>)}
         </div>
         <Link href="/admin/login" className="block text-xs text-[#D95E00] mt-3" data-testid="login-admin-link">Platform Admin console →</Link>
-      </div>
+      </div> */}
     </AuthLayout>
   );
 }
